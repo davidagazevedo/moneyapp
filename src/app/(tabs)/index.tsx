@@ -3,9 +3,11 @@ import { HintRow } from "@/components/hint-row";
 import { SignOutButton } from "@/components/sign-out-button";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
+import { Btn } from "@/components/ui";
 import { WebBadge } from "@/components/web-badge";
 import { BottomTabInset, MaxContentWidth, Spacing } from "@/constants/theme";
 import * as Device from "expo-device";
+import { useRouter } from "expo-router";
 import { Platform, StyleSheet } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -29,6 +31,8 @@ function getDevMenuHint() {
 }
 
 export default function HomeScreen() {
+  const router = useRouter();
+
   return (
     <ThemedView style={styles.container}>
       <SafeAreaView style={styles.safeArea}>
@@ -55,6 +59,11 @@ export default function HomeScreen() {
           />
         </ThemedView>
 
+        <Btn
+          label="Cadastros"
+          variant="outline"
+          onPress={() => router.push("/cadastros")}
+        />
         <SignOutButton />
 
         {Platform.OS === "web" && <WebBadge />}
