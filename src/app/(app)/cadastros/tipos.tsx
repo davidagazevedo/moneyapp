@@ -12,7 +12,7 @@ import {
 import { friendlyError } from "@/utils";
 import { useCallback, useEffect, useState } from "react";
 import { View } from "react-native";
-import { supabase } from "../../../lib/supabase";
+import { supabase } from "../../../../lib/supabase";
 
 type TType = { id: string; name: string; effect: 1 | -1; archived: boolean };
 const effectLabel = (e: 1 | -1) => (e === 1 ? "Soma (+)" : "Subtrai (−)");

@@ -17,7 +17,7 @@ import {
 } from "@/utils";
 import { useCallback, useEffect, useState } from "react";
 import { View } from "react-native";
-import { supabase } from "../../../lib/supabase";
+import { supabase } from "../../../../lib/supabase";
 
 type AccountType = "wallet" | "checking" | "savings" | "investment";
 type Account = {
