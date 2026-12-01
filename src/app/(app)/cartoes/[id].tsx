@@ -1,0 +1,812 @@
+import {
+    Btn,
+    Card,
+    Chip,
+    confirmAction,
+    ErrorText,
+    Field,
+    Muted,
+    Screen,
+    Title,
+} from "@/components/ui";
+import { useTheme } from "@/theme";
+import {
+    addMonths,
+    centsToInput,
+    formatCents,
+    formatDateBR,
+    friendlyError,
+    monthLabel,
+    monthStartISO,
+    parseDateBR,
+    parseMoneyToCents,
+    todayISO,
+} from "@/utils";
+import { Ionicons } from "@expo/vector-icons";
+import { useLocalSearchParams } from "expo-router";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Pressable, Text, View } from "react-native";
+import { supabase } from "../../../../lib/supabase";
+
+type CardRow = {
+  id: string;
+  name: string;
+  closing_day: number;
+  due_day: number;
+  limit_cents: number | null;
+  pay_account_id: string | null;
+  archived: boolean;
+};
+type Invoice = {
+  due_month: string;
+  due_date: string;
+  closing_date: string;
+  total_cents: number;
+  paid_cents: number;
+};
+type Inst = {
+  purchase_id: string;
+  category_id: string | null;
+  description: string;
+  purchase_date: string;
+  number: number;
+  installments: number;
+  amount_cents: number;
+  due_month: string;
+};
+type Purchase = {
+  id: string;
+  type_id: string;
+  category_id: string | null;
+  purchase_date: string;
+  description: string;
+  total_cents: number;
+  installments: number;
+  first_due_month: string;
+};
+type Payment = {
+  id: string;
+  account_id: string;
+  amount_cents: number;
+  date: string;
+  invoice_month: string;
+};
+type Account = { id: string; name: string; archived: boolean };
+type TType = { id: string; name: string; effect: 1 | -1; archived: boolean };
+type Cat = { id: string; name: string; type_id: string; archived: boolean };
+type Panel =
+  | { kind: "purchase"; id: string; anchor: string | null }
+  | { kind: "pay"; month: string }
+  | null;
+
+const wrap = { flexDirection: "row", flexWrap: "wrap", gap: 8 } as const;
+
+// Mesma regra do banco: fechamento no dia ou depois vai para a fatura seguinte
+function firstDueMonth(card: CardRow, iso: string): string {
+  let m = monthStartISO(iso);
+  if (Number(iso.slice(8, 10)) >= card.closing_day) m = addMonths(m, 1);
+  if (card.due_day <= card.closing_day) m = addMonths(m, 1);
+  return m;
+}
+
+export default function CartaoDetalhe() {
+  const t = useTheme();
+  const { id } = useLocalSearchParams<{ id: string }>();
+
+  const [loaded, setLoaded] = useState(false);
+  const [card, setCard] = useState<CardRow | null>(null);
+  const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [inst, setInst] = useState<Inst[]>([]);
+  const [purchases, setPurchases] = useState<Purchase[]>([]);
+  const [payments, setPayments] = useState<Payment[]>([]);
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [types, setTypes] = useState<TType[]>([]);
+  const [cats, setCats] = useState<Cat[]>([]);
+  const [error, setError] = useState("");
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [panel, setPanel] = useState<Panel>(null);
+
+  // formulário de compra
+  const [pDesc, setPDesc] = useState("");
+  const [pDate, setPDate] = useState(formatDateBR(todayISO()));
+  const [pTotal, setPTotal] = useState("");
+  const [pInst, setPInst] = useState("1");
+  const [pType, setPType] = useState("");
+  const [pCat, setPCat] = useState<string | null>(null);
+  const [pFirst, setPFirst] = useState("");
+  const [pTouched, setPTouched] = useState(false);
+
+  // formulário de pagamento
+  const [payAcc, setPayAcc] = useState("");
+  const [payAmount, setPayAmount] = useState("");
+  const [payDate, setPayDate] = useState(formatDateBR(todayISO()));
+  const [payType, setPayType] = useState("");
+  const [payCat, setPayCat] = useState<string | null>(null);
+
+  useEffect(() => {
+    setLoaded(false);
+    setPanel(null);
+    setOpen({});
+    setError("");
+  }, [id]);
+
+  const load = useCallback(async () => {
+    const [cd, iv, it, pu, pa, ac, tp, ct] = await Promise.all([
+      supabase
+        .from("credit_cards")
+        .select(
+          "id,name,closing_day,due_day,limit_cents,pay_account_id,archived",
+        )
+        .eq("id", id)
+        .maybeSingle(),
+      supabase
+        .from("card_invoices")
+        .select("due_month,due_date,closing_date,total_cents,paid_cents")
+        .eq("card_id", id)
+        .order("due_month"),
+      supabase
+        .from("card_installments")
+        .select(
+          "purchase_id,category_id,description,purchase_date,number,installments,amount_cents,due_month",
+        )
+        .eq("card_id", id)
+        .order("purchase_date")
+        .order("number"),
+      supabase
+        .from("card_purchases")
+        .select(
+          "id,type_id,category_id,purchase_date,description,total_cents,installments,first_due_month",
+        )
+        .eq("card_id", id),
+      supabase
+        .from("transactions")
+        .select("id,account_id,amount_cents,date,invoice_month")
+        .eq("card_id", id)
+        .order("date"),
+      supabase.from("accounts").select("id,name,archived").order("name"),
+      supabase
+        .from("transaction_types")
+        .select("id,name,effect,archived")
+        .order("name"),
+      supabase
+        .from("categories")
+        .select("id,name,type_id,archived")
+        .order("name"),
+    ]);
+    const err =
+      cd.error ??
+      iv.error ??
+      it.error ??
+      pu.error ??
+      pa.error ??
+      ac.error ??
+      tp.error ??
+      ct.error;
+    if (err) setError(friendlyError(err));
+    else {
+      setCard(cd.data as CardRow | null);
+      setInvoices(iv.data as Invoice[]);
+      setInst(it.data as Inst[]);
+      setPurchases(pu.data as Purchase[]);
+      setPayments(pa.data as Payment[]);
+      setAccounts(ac.data as Account[]);
+      setTypes(tp.data as TType[]);
+      setCats(ct.data as Cat[]);
+    }
+    setLoaded(true);
+  }, [id]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const curMonth = monthStartISO(todayISO());
+  const expenseTypes = useMemo(
+    () => types.filter((x) => x.effect === -1 && !x.archived),
+    [types],
+  );
+  const activeAccounts = useMemo(
+    () => accounts.filter((a) => !a.archived),
+    [accounts],
+  );
+  const catMap = useMemo(() => new Map(cats.map((c) => [c.id, c])), [cats]);
+  const accMap = useMemo(
+    () => new Map(accounts.map((a) => [a.id, a])),
+    [accounts],
+  );
+  const purchaseMap = useMemo(
+    () => new Map(purchases.map((p) => [p.id, p])),
+    [purchases],
+  );
+
+  const visible = useMemo(
+    () =>
+      invoices.filter(
+        (i) => i.due_month >= curMonth || i.total_cents > i.paid_cents,
+      ),
+    [invoices, curMonth],
+  );
+  const nextKey = (
+    visible.find((i) => i.total_cents > i.paid_cents) ?? visible[0]
+  )?.due_month;
+  const openDebt = invoices.reduce(
+    (s, i) => s + Math.max(0, i.total_cents - i.paid_cents),
+    0,
+  );
+
+  useEffect(() => {
+    if (!pType && expenseTypes.length) setPType(expenseTypes[0].id);
+  }, [pType, expenseTypes]);
+
+  const parsedP = parseDateBR(pDate);
+  const autoFirst = card && parsedP ? firstDueMonth(card, parsedP) : "";
+  useEffect(() => {
+    if (!pTouched && autoFirst) setPFirst(autoFirst);
+  }, [autoFirst, pTouched]);
+
+  const faturaCat = (typeId: string) =>
+    cats.find(
+      (c) =>
+        c.type_id === typeId && c.name === "Fatura de cartão" && !c.archived,
+    )?.id ?? null;
+
+  // ---------- compra ----------
+  function openNewPurchase() {
+    setError("");
+    setPDesc("");
+    setPDate(formatDateBR(todayISO()));
+    setPTotal("");
+    setPInst("1");
+    setPCat(null);
+    setPTouched(false);
+    setPanel({ kind: "purchase", id: "new", anchor: null });
+  }
+
+  function editPurchase(purchaseId: string, anchor: string) {
+    const p = purchaseMap.get(purchaseId);
+    if (!p) return;
+    setError("");
+    setPDesc(p.description);
+    setPDate(formatDateBR(p.purchase_date));
+    setPTotal(centsToInput(p.total_cents));
+    setPInst(String(p.installments));
+    setPType(p.type_id);
+    setPCat(p.category_id);
+    setPFirst(p.first_due_month);
+    setPTouched(true);
+    setPanel({ kind: "purchase", id: p.id, anchor });
+  }
+
+  function shiftInvoice(n: number) {
+    const base = pTouched ? pFirst : autoFirst;
+    if (!base) return;
+    setPFirst(addMonths(base, n));
+    setPTouched(true);
+  }
+
+  async function savePurchase() {
+    if (!card || panel?.kind !== "purchase") return;
+    setError("");
+    if (!pDesc.trim()) return setError("Informe a descrição da compra.");
+    if (!pType)
+      return setError("Cadastre antes um tipo que subtraia (despesa).");
+    const cents = parseMoneyToCents(pTotal);
+    if (cents === null || cents <= 0)
+      return setError(
+        "Informe um valor total maior que zero. Use o formato 1.234,56",
+      );
+    const n = parseInt(pInst, 10);
+    if (!Number.isInteger(n) || n < 1 || n > 120)
+      return setError("Parcelas devem ser de 1 a 120.");
+    const iso = parseDateBR(pDate);
+    if (!iso) return setError("Data inválida. Use DD/MM/AAAA.");
+    const payload = {
+      type_id: pType,
+      category_id: pCat,
+      purchase_date: iso,
+      description: pDesc.trim(),
+      total_cents: cents,
+      installments: n,
+      first_due_month: pTouched ? pFirst : firstDueMonth(card, iso),
+    };
+    const { error } =
+      panel.id === "new"
+        ? await supabase
+            .from("card_purchases")
+            .insert({ ...payload, card_id: card.id })
+        : await supabase
+            .from("card_purchases")
+            .update(payload)
+            .eq("id", panel.id);
+    if (error) return setError(friendlyError(error));
+    setPanel(null);
+    load();
+  }
+
+  async function removePurchase(purchaseId: string) {
+    const p = purchaseMap.get(purchaseId);
+    if (!p) return;
+    const msg = `Excluir a compra "${p.description}" (${p.installments}x)? Todas as parcelas serão removidas das faturas.`;
+    if (!(await confirmAction(msg))) return;
+    const { error } = await supabase
+      .from("card_purchases")
+      .delete()
+      .eq("id", purchaseId);
+    if (error) setError(friendlyError(error));
+    else load();
+  }
+
+  // ---------- pagamento ----------
+  function openPay(inv: Invoice) {
+    if (!card) return;
+    const typeId = expenseTypes[0]?.id ?? "";
+    setError("");
+    setPayAcc(card.pay_account_id ?? activeAccounts[0]?.id ?? "");
+    setPayAmount(centsToInput(Math.max(0, inv.total_cents - inv.paid_cents)));
+    setPayDate(formatDateBR(todayISO()));
+    setPayType(typeId);
+    setPayCat(typeId ? faturaCat(typeId) : null);
+    setPanel({ kind: "pay", month: inv.due_month });
+  }
+
+  async function savePay() {
+    if (!card || panel?.kind !== "pay") return;
+    setError("");
+    if (!payAcc) return setError("Escolha a conta que paga a fatura.");
+    if (!payType)
+      return setError("Cadastre antes um tipo que subtraia (despesa).");
+    const cents = parseMoneyToCents(payAmount);
+    if (cents === null || cents <= 0)
+      return setError(
+        "Informe um valor maior que zero. Use o formato 1.234,56",
+      );
+    const iso = parseDateBR(payDate);
+    if (!iso) return setError("Data inválida. Use DD/MM/AAAA.");
+    const { error } = await supabase.from("transactions").insert({
+      account_id: payAcc,
+      type_id: payType,
+      category_id: payCat,
+      amount_cents: cents,
+      date: iso,
+      description: `Fatura ${card.name} ${panel.month.slice(5, 7)}/${panel.month.slice(0, 4)}`,
+      card_id: card.id,
+      invoice_month: panel.month,
+    });
+    if (error) return setError(friendlyError(error));
+    setPanel(null);
+    load();
+  }
+
+  async function removePayment(p: Payment) {
+    if (
+      !(await confirmAction(
+        `Excluir o pagamento de ${formatCents(p.amount_cents)}?`,
+      ))
+    )
+      return;
+    const { error } = await supabase
+      .from("transactions")
+      .delete()
+      .eq("id", p.id);
+    if (error) setError(friendlyError(error));
+    else load();
+  }
+
+  function statusOf(inv: Invoice) {
+    const remaining = inv.total_cents - inv.paid_cents;
+    if (inv.paid_cents === 0)
+      return inv.due_date < todayISO()
+        ? { text: "Vencida", color: t.error }
+        : { text: "Em aberto", color: t.textMuted };
+    if (remaining > 0) return { text: "Paga em parte", color: t.primary };
+    if (remaining === 0) return { text: "Paga", color: t.success };
+    return { text: "Paga a maior", color: t.error };
+  }
+
+  if (!loaded) {
+    return (
+      <Screen>
+        <Muted>Carregando...</Muted>
+      </Screen>
+    );
+  }
+  if (!card) {
+    return (
+      <Screen>
+        <Muted>{error || "Cartão não encontrado."}</Muted>
+      </Screen>
+    );
+  }
+
+  // ---------- formulários ----------
+  const nInst = parseInt(pInst, 10);
+  const totalCents = parseMoneyToCents(pTotal);
+  const shownFirst = pTouched ? pFirst : autoFirst;
+  const instPreview =
+    totalCents &&
+    totalCents > 0 &&
+    Number.isInteger(nInst) &&
+    nInst >= 1 &&
+    nInst <= 120
+      ? `${nInst}x de ${formatCents(Math.floor(totalCents / nInst))}` +
+        (totalCents % nInst
+          ? ` (a 1ª parcela leva a diferença: ${formatCents(Math.floor(totalCents / nInst) + (totalCents % nInst))})`
+          : "")
+      : "";
+
+  const purchaseForm =
+    panel?.kind === "purchase" ? (
+      <Card>
+        <Title>
+          {panel.id === "new" ? "Nova compra no cartão" : "Editar compra"}
+        </Title>
+        <Field
+          label="Descrição"
+          value={pDesc}
+          onChangeText={setPDesc}
+          placeholder="Ex.: Notebook"
+        />
+        <Field
+          label="Valor total (R$)"
+          value={pTotal}
+          onChangeText={setPTotal}
+          keyboardType="numbers-and-punctuation"
+          placeholder="0,00"
+        />
+        <Field
+          label="Número de parcelas"
+          value={pInst}
+          onChangeText={setPInst}
+          keyboardType="number-pad"
+        />
+        {instPreview ? <Muted>{instPreview}</Muted> : null}
+        <Field
+          label="Data da compra (DD/MM/AAAA)"
+          value={pDate}
+          onChangeText={setPDate}
+          keyboardType="numbers-and-punctuation"
+        />
+        <Muted>
+          {shownFirst
+            ? `A primeira parcela cai na fatura de ${monthLabel(shownFirst)}.`
+            : "Informe a data para ver a fatura."}
+        </Muted>
+        <View style={wrap}>
+          <Btn
+            small
+            variant="outline"
+            label="Fatura anterior"
+            onPress={() => shiftInvoice(-1)}
+          />
+          <Btn
+            small
+            variant="outline"
+            label="Fatura seguinte"
+            onPress={() => shiftInvoice(1)}
+          />
+          {pTouched ? (
+            <Btn
+              small
+              variant="outline"
+              label="Recalcular pela data"
+              onPress={() => setPTouched(false)}
+            />
+          ) : null}
+        </View>
+
+        <Muted>Tipo</Muted>
+        {expenseTypes.length === 0 ? (
+          <Muted>
+            Nenhum tipo de despesa ativo. Cadastre um em Cadastros → Tipos.
+          </Muted>
+        ) : (
+          <View style={wrap}>
+            {expenseTypes.map((x) => (
+              <Chip
+                key={x.id}
+                label={x.name}
+                selected={pType === x.id}
+                onPress={() => {
+                  setPType(x.id);
+                  setPCat(null);
+                }}
+              />
+            ))}
+          </View>
+        )}
+        <Muted>Categoria</Muted>
+        <View style={wrap}>
+          <Chip
+            label="Sem categoria"
+            selected={pCat === null}
+            onPress={() => setPCat(null)}
+          />
+          {cats
+            .filter(
+              (c) => c.type_id === pType && (!c.archived || c.id === pCat),
+            )
+            .map((c) => (
+              <Chip
+                key={c.id}
+                label={c.name}
+                selected={pCat === c.id}
+                onPress={() => setPCat(c.id)}
+              />
+            ))}
+        </View>
+        <ErrorText message={error} />
+        <Btn label="Salvar compra" onPress={savePurchase} />
+        <Btn
+          label="Cancelar"
+          variant="outline"
+          onPress={() => {
+            setPanel(null);
+            setError("");
+          }}
+        />
+      </Card>
+    ) : null;
+
+  const payForm =
+    panel?.kind === "pay" ? (
+      <View
+        style={{
+          gap: 12,
+          borderTopWidth: 1,
+          borderTopColor: t.border,
+          paddingTop: 12,
+        }}
+      >
+        <Title>Pagar fatura</Title>
+        <Muted>Conta</Muted>
+        {activeAccounts.length === 0 ? (
+          <Muted>Cadastre uma conta primeiro.</Muted>
+        ) : (
+          <View style={wrap}>
+            {activeAccounts.map((a) => (
+              <Chip
+                key={a.id}
+                label={a.name}
+                selected={payAcc === a.id}
+                onPress={() => setPayAcc(a.id)}
+              />
+            ))}
+          </View>
+        )}
+        <Field
+          label="Valor pago (R$)"
+          value={payAmount}
+          onChangeText={setPayAmount}
+          keyboardType="numbers-and-punctuation"
+        />
+        <Field
+          label="Data do pagamento (DD/MM/AAAA)"
+          value={payDate}
+          onChangeText={setPayDate}
+          keyboardType="numbers-and-punctuation"
+        />
+        {expenseTypes.length > 1 ? (
+          <>
+            <Muted>Tipo do lançamento</Muted>
+            <View style={wrap}>
+              {expenseTypes.map((x) => (
+                <Chip
+                  key={x.id}
+                  label={x.name}
+                  selected={payType === x.id}
+                  onPress={() => {
+                    setPayType(x.id);
+                    setPayCat(faturaCat(x.id));
+                  }}
+                />
+              ))}
+            </View>
+          </>
+        ) : null}
+        <ErrorText message={error} />
+        <Btn
+          label="Confirmar pagamento"
+          onPress={savePay}
+          disabled={activeAccounts.length === 0}
+        />
+        <Btn
+          label="Cancelar"
+          variant="outline"
+          onPress={() => {
+            setPanel(null);
+            setError("");
+          }}
+        />
+      </View>
+    ) : null;
+
+  return (
+    <Screen>
+      <Card>
+        <Title>
+          {card.name}
+          {card.archived ? " (arquivado)" : ""}
+        </Title>
+        <Muted>
+          Fecha dia {card.closing_day} · vence dia {card.due_day}
+        </Muted>
+        <Muted>Em aberto nas faturas: {formatCents(openDebt)}</Muted>
+        {card.limit_cents !== null ? (
+          <Muted>
+            Limite {formatCents(card.limit_cents)} · disponível{" "}
+            {formatCents(card.limit_cents - openDebt)}
+          </Muted>
+        ) : null}
+        <Muted>As faturas são agrupadas pelo mês de vencimento.</Muted>
+      </Card>
+
+      {panel?.kind === "purchase" && panel.id === "new" ? (
+        purchaseForm
+      ) : (
+        <Btn label="+ Nova compra no cartão" onPress={openNewPurchase} />
+      )}
+      {panel === null ? <ErrorText message={error} /> : null}
+
+      {visible.length === 0 ? (
+        <Muted>Nenhuma fatura em aberto ou futura.</Muted>
+      ) : null}
+
+      {visible.map((inv) => {
+        const isOpen = open[inv.due_month] ?? inv.due_month === nextKey;
+        const st = statusOf(inv);
+        const remaining = inv.total_cents - inv.paid_cents;
+        const rows = inst.filter((i) => i.due_month === inv.due_month);
+        const pays = payments.filter((p) => p.invoice_month === inv.due_month);
+        return (
+          <Card key={inv.due_month}>
+            <Pressable
+              onPress={() =>
+                setOpen((o) => ({ ...o, [inv.due_month]: !isOpen }))
+              }
+              style={{ flexDirection: "row", alignItems: "center", gap: 12 }}
+            >
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text
+                  style={{ color: t.text, fontWeight: "700", fontSize: 16 }}
+                >
+                  {monthLabel(inv.due_month)}
+                  {inv.due_month === nextKey ? " · próxima fatura" : ""}
+                </Text>
+                <Muted>
+                  Fecha {formatDateBR(inv.closing_date).slice(0, 5)} · vence{" "}
+                  {formatDateBR(inv.due_date)}
+                </Muted>
+              </View>
+              <View style={{ alignItems: "flex-end", gap: 2 }}>
+                <Text style={{ color: t.text, fontWeight: "700" }}>
+                  {formatCents(inv.total_cents)}
+                </Text>
+                <Text
+                  style={{ color: st.color, fontSize: 13, fontWeight: "600" }}
+                >
+                  {st.text}
+                </Text>
+              </View>
+              <Ionicons
+                name={isOpen ? "chevron-up" : "chevron-down"}
+                size={18}
+                color={t.textMuted}
+              />
+            </Pressable>
+
+            {isOpen ? (
+              <View style={{ gap: 12 }}>
+                {rows.length === 0 ? (
+                  <Muted>Nenhuma parcela nesta fatura.</Muted>
+                ) : null}
+                {rows.map((r) => {
+                  const key = `${r.purchase_id}-${r.number}`;
+                  if (panel?.kind === "purchase" && panel.anchor === key)
+                    return <View key={key}>{purchaseForm}</View>;
+                  return (
+                    <View
+                      key={key}
+                      style={{
+                        gap: 6,
+                        borderTopWidth: 1,
+                        borderTopColor: t.border,
+                        paddingTop: 10,
+                      }}
+                    >
+                      <View
+                        style={{
+                          flexDirection: "row",
+                          justifyContent: "space-between",
+                          gap: 12,
+                        }}
+                      >
+                        <View style={{ flex: 1, gap: 2 }}>
+                          <Text style={{ color: t.text, fontWeight: "600" }}>
+                            {r.description}
+                          </Text>
+                          <Muted>
+                            {formatDateBR(r.purchase_date).slice(0, 5)} ·
+                            parcela {r.number}/{r.installments}
+                            {r.category_id
+                              ? ` · ${catMap.get(r.category_id)?.name ?? ""}`
+                              : ""}
+                          </Muted>
+                        </View>
+                        <Text style={{ color: t.text, fontWeight: "600" }}>
+                          {formatCents(r.amount_cents)}
+                        </Text>
+                      </View>
+                      <View style={wrap}>
+                        <Btn
+                          small
+                          variant="outline"
+                          label="Editar compra"
+                          onPress={() => editPurchase(r.purchase_id, key)}
+                        />
+                        <Btn
+                          small
+                          variant="danger"
+                          label="Excluir compra"
+                          onPress={() => removePurchase(r.purchase_id)}
+                        />
+                      </View>
+                    </View>
+                  );
+                })}
+
+                {pays.length > 0 ? (
+                  <View
+                    style={{
+                      gap: 8,
+                      borderTopWidth: 1,
+                      borderTopColor: t.border,
+                      paddingTop: 10,
+                    }}
+                  >
+                    <Text style={{ color: t.text, fontWeight: "700" }}>
+                      Pagamentos
+                    </Text>
+                    {pays.map((p) => (
+                      <View
+                        key={p.id}
+                        style={{
+                          flexDirection: "row",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 12,
+                        }}
+                      >
+                        <Text style={{ color: t.text, flex: 1 }}>
+                          {formatDateBR(p.date)} ·{" "}
+                          {accMap.get(p.account_id)?.name}
+                        </Text>
+                        <Text style={{ color: t.success, fontWeight: "600" }}>
+                          {formatCents(p.amount_cents)}
+                        </Text>
+                        <Btn
+                          small
+                          variant="danger"
+                          label="Excluir"
+                          onPress={() => removePayment(p)}
+                        />
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
+
+                {panel?.kind === "pay" && panel.month === inv.due_month ? (
+                  payForm
+                ) : remaining > 0 ? (
+                  <Btn
+                    label={`Pagar fatura (${formatCents(remaining)})`}
+                    onPress={() => openPay(inv)}
+                  />
+                ) : null}
+              </View>
+            ) : null}
+          </Card>
+        );
+      })}
+    </Screen>
+  );
+}

@@ -1,47 +1,43 @@
+import { useSession } from "@/auth";
 import { useTheme } from "@/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { Href, usePathname, useRouter } from "expo-router";
-import { ComponentProps, ReactNode, useState } from "react";
+import { ComponentProps, ReactNode, useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-
-import { useSession } from "@/auth";
+import { supabase } from "../../lib/supabase";
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
 type Item = { label: string; icon: IconName; href: string };
 type Group = { label: string; icon: IconName; children: Item[] };
 
-const MAIN: (Item | Group)[] = [
+const TOP: Item[] = [
   { label: "Lançamentos", icon: "receipt-outline", href: "/lancamentos" },
   { label: "Planejamento", icon: "calendar-outline", href: "/planejamento" },
-  {
-    label: "Cadastros",
-    icon: "folder-open-outline",
-    children: [
-      { label: "Contas", icon: "wallet-outline", href: "/cadastros/contas" },
-      {
-        label: "Tipos",
-        icon: "swap-vertical-outline",
-        href: "/cadastros/tipos",
-      },
-      {
-        label: "Categorias",
-        icon: "pricetag-outline",
-        href: "/cadastros/categorias",
-      },
-    ],
-  },
 ];
+
+const CADASTROS: Group = {
+  label: "Cadastros",
+  icon: "folder-open-outline",
+  children: [
+    { label: "Contas", icon: "wallet-outline", href: "/cadastros/contas" },
+    { label: "Cartões", icon: "card-outline", href: "/cadastros/cartoes" },
+    { label: "Tipos", icon: "swap-vertical-outline", href: "/cadastros/tipos" },
+    {
+      label: "Categorias",
+      icon: "pricetag-outline",
+      href: "/cadastros/categorias",
+    },
+  ],
+};
 
 const BOTTOM: Item[] = [
   { label: "Perfil", icon: "person-circle-outline", href: "/perfil" },
 ];
 
 export function pageTitle(pathname: string): string {
-  const all: Item[] = [
-    ...MAIN.flatMap((m) => ("children" in m ? m.children : [m])),
-    ...BOTTOM,
-  ];
+  if (pathname.startsWith("/cartoes/")) return "Cartão de crédito";
+  const all: Item[] = [...TOP, ...CADASTROS.children, ...BOTTOM];
   return all.find((i) => i.href === pathname)?.label ?? "MoneyApp";
 }
 
@@ -85,6 +81,7 @@ function Row({
     >
       <Ionicons name={icon} size={20} color={color} />
       <Text
+        numberOfLines={1}
         style={{
           flex: 1,
           color,
@@ -105,9 +102,46 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();
   const insets = useSafeAreaInsets();
   const { signOut } = useSession();
+  const [cards, setCards] = useState<{ id: string; name: string }[]>([]);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({
     Cadastros: true,
+    "Cartões de Crédito": true,
   });
+
+  // recarrega a lista de cartões a cada navegação (pega cartões novos)
+  useEffect(() => {
+    supabase
+      .from("credit_cards")
+      .select("id,name")
+      .eq("archived", false)
+      .order("name")
+      .then(({ data }) =>
+        setCards((data ?? []) as { id: string; name: string }[]),
+      );
+  }, [pathname]);
+
+  const cardsGroup: Group = useMemo(
+    () => ({
+      label: "Cartões de Crédito",
+      icon: "card-outline",
+      children: cards.length
+        ? cards.map((c) => ({
+            label: c.name,
+            icon: "card-outline" as IconName,
+            href: `/cartoes/${c.id}`,
+          }))
+        : [
+            {
+              label: "Cadastrar cartão",
+              icon: "add-circle-outline" as IconName,
+              href: "/cadastros/cartoes",
+            },
+          ],
+    }),
+    [cards],
+  );
+
+  const main: (Item | Group)[] = [...TOP, cardsGroup, CADASTROS];
 
   function go(href: string) {
     router.push(href as Href);
@@ -151,7 +185,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       </View>
 
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: 4 }}>
-        {MAIN.map((item) =>
+        {main.map((item) =>
           "children" in item ? (
             <View key={item.label} style={{ gap: 4 }}>
               <Row
