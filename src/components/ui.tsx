@@ -1,14 +1,14 @@
 import { useTheme } from "@/theme";
 import { ReactNode } from "react";
 import {
-    Alert,
-    Platform,
-    Pressable,
-    ScrollView,
-    Text,
-    TextInput,
-    TextInputProps,
-    View,
+  Alert,
+  Platform,
+  Pressable,
+  ScrollView,
+  Text,
+  TextInput,
+  TextInputProps,
+  View,
 } from "react-native";
 
 export function Screen({ children }: { children: ReactNode }) {
@@ -159,7 +159,10 @@ export function Chip({
 }
 
 // Alert.alert não funciona na web, então usamos window.confirm lá
-export function confirmAction(message: string): Promise<boolean> {
+export function confirmAction(
+  message: string,
+  okLabel = "Excluir",
+): Promise<boolean> {
   if (Platform.OS === "web") return Promise.resolve(window.confirm(message));
   return new Promise((resolve) =>
     Alert.alert(
@@ -168,6 +171,7 @@ export function confirmAction(message: string): Promise<boolean> {
       [
         { text: "Cancelar", style: "cancel", onPress: () => resolve(false) },
         { text: "Excluir", style: "destructive", onPress: () => resolve(true) },
+        { text: okLabel, style: "destructive", onPress: () => resolve(true) },
       ],
       { cancelable: true, onDismiss: () => resolve(false) },
     ),
