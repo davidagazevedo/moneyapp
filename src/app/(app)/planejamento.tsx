@@ -58,6 +58,24 @@ type Invoice = {
   total_cents: number;
   paid_cents: number;
 };
+type Deposit = {
+  planned_deposit_id: string;
+  reserve_id: string;
+  account_id: string | null;
+  description: string;
+  planned_date: string;
+  planned_cents: number;
+  realized_cents: number;
+  movements_count: number;
+};
+type FreeDeposit = {
+  id: string;
+  reserve_id: string;
+  amount_cents: number;
+  date: string;
+  description: string | null;
+};
+type Reserve = { id: string; name: string };
 
 const wrap = { flexDirection: "row", flexWrap: "wrap", gap: 8 } as const;
 
@@ -71,6 +89,9 @@ export default function Planejamento() {
   const [items, setItems] = useState<Item[]>([]);
   const [unplanned, setUnplanned] = useState<Unplanned[]>([]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [deposits, setDeposits] = useState<Deposit[]>([]);
+  const [freeDeposits, setFreeDeposits] = useState<FreeDeposit[]>([]);
+  const [reserves, setReserves] = useState<Reserve[]>([]);
   const [error, setError] = useState("");
 
   // mode: null (fechado) | "new" | id do previsto em edição
@@ -85,7 +106,7 @@ export default function Planejamento() {
 
   const load = useCallback(async () => {
     const next = nextMonthStart(month);
-    const [ac, tp, ct, pl, un, iv] = await Promise.all([
+    const [ac, tp, ct, pl, un, iv, dp, fd, rs] = await Promise.all([
       supabase.from("accounts").select("id,name,archived").order("name"),
       supabase
         .from("transaction_types")
@@ -121,9 +142,34 @@ export default function Planejamento() {
         .eq("card_archived", false)
         .order("due_date")
         .order("card_name"),
+      supabase
+        .from("planned_deposits_vs_actual")
+        .select(
+          "planned_deposit_id,reserve_id,account_id,description,planned_date,planned_cents,realized_cents,movements_count",
+        )
+        .gte("planned_date", month)
+        .lt("planned_date", next)
+        .order("planned_date"),
+      supabase
+        .from("reserve_movements")
+        .select("id,reserve_id,amount_cents,date,description")
+        .eq("kind", "deposit")
+        .is("planned_deposit_id", null)
+        .gte("date", month)
+        .lt("date", next)
+        .order("date"),
+      supabase.from("reserves").select("id,name"),
     ]);
     const err =
-      ac.error ?? tp.error ?? ct.error ?? pl.error ?? un.error ?? iv.error;
+      ac.error ??
+      tp.error ??
+      ct.error ??
+      pl.error ??
+      un.error ??
+      iv.error ??
+      dp.error ??
+      fd.error ??
+      rs.error;
     if (err) return setError(friendlyError(err));
     setAccounts(ac.data as Account[]);
     setTypes(tp.data as TType[]);
@@ -131,6 +177,9 @@ export default function Planejamento() {
     setItems(pl.data as Item[]);
     setUnplanned(un.data as Unplanned[]);
     setInvoices(iv.data as Invoice[]);
+    setDeposits(dp.data as Deposit[]);
+    setFreeDeposits(fd.data as FreeDeposit[]);
+    setReserves(rs.data as Reserve[]);
   }, [month]);
 
   useEffect(() => {
@@ -148,6 +197,10 @@ export default function Planejamento() {
     [accounts],
   );
   const catMap = useMemo(() => new Map(cats.map((c) => [c.id, c])), [cats]);
+  const resMap = useMemo(
+    () => new Map(reserves.map((r) => [r.id, r.name])),
+    [reserves],
+  );
 
   useEffect(() => {
     if (!typeId && activeTypes.length) setTypeId(activeTypes[0].id);
@@ -160,6 +213,17 @@ export default function Planejamento() {
       realized: invoices.reduce((s, i) => s + i.paid_cents, 0),
     }),
     [invoices],
+  );
+
+  // Aportes em reservas do mês (saem da conta, mas não são despesa)
+  const depTotals = useMemo(
+    () => ({
+      planned: deposits.reduce((s, d) => s + d.planned_cents, 0),
+      realized:
+        deposits.reduce((s, d) => s + d.realized_cents, 0) +
+        freeDeposits.reduce((s, d) => s + d.amount_cents, 0),
+    }),
+    [deposits, freeDeposits],
   );
 
   // Previsto x realizado por tipo. O realizado de cada previsto conta no mês do previsto.
@@ -190,9 +254,13 @@ export default function Planejamento() {
     return { rows: [...m.entries()], plannedResult, realizedResult };
   }, [items, unplanned, typeMap]);
 
-  const plannedResult = summary.plannedResult - cardTotals.planned;
-  const realizedResult = summary.realizedResult - cardTotals.realized;
-  const hasAnything = summary.rows.length > 0 || invoices.length > 0;
+  const plannedResult =
+    summary.plannedResult - cardTotals.planned - depTotals.planned;
+  const realizedResult =
+    summary.realizedResult - cardTotals.realized - depTotals.realized;
+  const hasDeposits = deposits.length > 0 || freeDeposits.length > 0;
+  const hasAnything =
+    summary.rows.length > 0 || invoices.length > 0 || hasDeposits;
 
   function reset() {
     setMode(null);
@@ -280,13 +348,10 @@ export default function Planejamento() {
     else load();
   }
 
-  function statusOf(i: Item) {
-    if (i.transactions_count === 0)
-      return { text: "Pendente", color: t.textMuted };
-    if (i.realized_cents < i.planned_cents)
-      return { text: "Parcial", color: t.primary };
-    if (i.realized_cents === i.planned_cents)
-      return { text: "Realizado", color: t.success };
+  function statusOf(planned: number, realized: number, count: number) {
+    if (count === 0) return { text: "Pendente", color: t.textMuted };
+    if (realized < planned) return { text: "Parcial", color: t.primary };
+    if (realized === planned) return { text: "Realizado", color: t.success };
     return { text: "Acima do previsto", color: t.error };
   }
 
@@ -441,6 +506,17 @@ export default function Planejamento() {
             </Muted>
           </View>
         ) : null}
+        {hasDeposits ? (
+          <View style={{ gap: 2 }}>
+            <Text style={{ color: t.text, fontWeight: "600" }}>
+              Aportes em reservas (−)
+            </Text>
+            <Muted>
+              Previsto {formatCents(depTotals.planned)} · Realizado{" "}
+              {formatCents(depTotals.realized)}
+            </Muted>
+          </View>
+        ) : null}
         {hasAnything ? (
           <View
             style={{
@@ -450,7 +526,9 @@ export default function Planejamento() {
               paddingTop: 8,
             }}
           >
-            <Text style={{ color: t.text, fontWeight: "700" }}>Resultado</Text>
+            <Text style={{ color: t.text, fontWeight: "700" }}>
+              Resultado (sobra do mês)
+            </Text>
             <Muted>
               Previsto {formatCents(plannedResult)} · Realizado{" "}
               {formatCents(realizedResult)}
@@ -458,8 +536,9 @@ export default function Planejamento() {
           </View>
         ) : null}
         <Muted>
-          O realizado de cada previsto e de cada fatura conta no mês dele, mesmo
-          que seja pago em outra data.
+          O realizado de cada previsto, fatura e aporte previsto conta no mês
+          dele, mesmo que seja pago em outra data. Aportes em reservas não são
+          despesa: o dinheiro continua seu.
         </Muted>
       </Card>
 
@@ -475,7 +554,11 @@ export default function Planejamento() {
       {items.map((i) => {
         if (mode === i.planned_entry_id)
           return <View key={i.planned_entry_id}>{formCard}</View>;
-        const st = statusOf(i);
+        const st = statusOf(
+          i.planned_cents,
+          i.realized_cents,
+          i.transactions_count,
+        );
         const diff = i.realized_cents - i.planned_cents;
         return (
           <Card key={i.planned_entry_id}>
@@ -574,6 +657,85 @@ export default function Planejamento() {
           </Card>
         );
       })}
+
+      {deposits.length > 0 ? <Title>Aportes em reservas</Title> : null}
+      {deposits.map((d) => {
+        const st = statusOf(
+          d.planned_cents,
+          d.realized_cents,
+          d.movements_count,
+        );
+        const diff = d.realized_cents - d.planned_cents;
+        return (
+          <Card key={d.planned_deposit_id}>
+            <View
+              style={{
+                flexDirection: "row",
+                justifyContent: "space-between",
+                gap: 12,
+              }}
+            >
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text
+                  style={{ color: t.text, fontWeight: "700", fontSize: 16 }}
+                >
+                  {d.description}
+                </Text>
+                <Muted>
+                  {formatDateBR(d.planned_date).slice(0, 5)} ·{" "}
+                  {resMap.get(d.reserve_id) ?? "Reserva"}
+                  {d.account_id
+                    ? ` · ${accMap.get(d.account_id)?.name ?? ""}`
+                    : ""}
+                </Muted>
+              </View>
+              <Text style={{ color: st.color, fontWeight: "700" }}>
+                {st.text}
+              </Text>
+            </View>
+            <Muted>
+              Previsto {formatCents(d.planned_cents)} · Realizado{" "}
+              {formatCents(d.realized_cents)}
+              {d.movements_count > 0
+                ? ` · Diferença ${diff > 0 ? "+" : diff < 0 ? "−" : ""}${formatCents(Math.abs(diff))}`
+                : ""}
+            </Muted>
+            <View style={wrap}>
+              <Btn
+                small
+                variant="outline"
+                label="Abrir reservas"
+                onPress={() => router.push("/reservas" as Href)}
+              />
+            </View>
+          </Card>
+        );
+      })}
+
+      {freeDeposits.length > 0 ? (
+        <Card>
+          <Title>Aportes sem previsão</Title>
+          {freeDeposits.map((d) => (
+            <View
+              key={d.id}
+              style={{
+                flexDirection: "row",
+                justifyContent: "space-between",
+                gap: 12,
+              }}
+            >
+              <Text style={{ color: t.text, flex: 1 }}>
+                {formatDateBR(d.date).slice(0, 5)} ·{" "}
+                {resMap.get(d.reserve_id) ?? "Reserva"}
+                {d.description ? ` · ${d.description}` : ""}
+              </Text>
+              <Text style={{ color: t.text, fontWeight: "600" }}>
+                {formatCents(d.amount_cents)}
+              </Text>
+            </View>
+          ))}
+        </Card>
+      ) : null}
 
       {unplanned.length > 0 ? (
         <Card>
