@@ -14,6 +14,7 @@ type Group = { label: string; icon: IconName; children: Item[] };
 const TOP: Item[] = [
   { label: "Lançamentos", icon: "receipt-outline", href: "/lancamentos" },
   { label: "Planejamento", icon: "calendar-outline", href: "/planejamento" },
+  { label: "Simulação", icon: "analytics-outline", href: "/simulacao" },
   { label: "Projetos", icon: "bulb-outline", href: "/projetos" },
   { label: "Reservas", icon: "trending-up-outline", href: "/reservas" },
 ];
