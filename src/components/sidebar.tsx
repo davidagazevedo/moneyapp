@@ -12,6 +12,7 @@ type Item = { label: string; icon: IconName; href: string };
 type Group = { label: string; icon: IconName; children: Item[] };
 
 const TOP: Item[] = [
+  { label: "Painel", icon: "home-outline", href: "/painel" },
   { label: "Lançamentos", icon: "receipt-outline", href: "/lancamentos" },
   { label: "Planejamento", icon: "calendar-outline", href: "/planejamento" },
   { label: "Simulação", icon: "analytics-outline", href: "/simulacao" },
@@ -41,6 +42,7 @@ const BOTTOM: Item[] = [
 export function pageTitle(pathname: string): string {
   if (pathname.startsWith("/cartoes/")) return "Cartão de crédito";
   if (pathname.startsWith("/projetos/")) return "Projeto";
+  if (pathname.startsWith("/simulacao/")) return "Cenário";
   const all: Item[] = [...TOP, ...CADASTROS.children, ...BOTTOM];
   return all.find((i) => i.href === pathname)?.label ?? "MoneyApp";
 }

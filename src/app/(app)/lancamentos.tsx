@@ -1,4 +1,5 @@
 import { MonthNav } from "@/components/month-nav";
+import { Transferencias } from "@/components/transferencias";
 import {
   Btn,
   Card,
@@ -426,6 +427,8 @@ export default function Lancamentos() {
           </Text>
         </View>
       </Card>
+
+      <Transferencias month={month} onChanged={load} />
 
       {mode === "new" ? (
         formCard
