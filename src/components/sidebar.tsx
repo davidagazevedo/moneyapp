@@ -41,8 +41,10 @@ const BOTTOM: Item[] = [
 
 export function pageTitle(pathname: string): string {
   if (pathname.startsWith("/cartoes/")) return "Cartão de crédito";
+  if (pathname.startsWith("/contas/")) return "Extrato da conta";
   if (pathname.startsWith("/projetos/")) return "Projeto";
   if (pathname.startsWith("/simulacao/")) return "Cenário";
+
   const all: Item[] = [...TOP, ...CADASTROS.children, ...BOTTOM];
   return all.find((i) => i.href === pathname)?.label ?? "MoneyApp";
 }
@@ -112,7 +114,11 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({
     Cadastros: true,
     "Cartões de Crédito": true,
+    "Extrato das contas": true,
   });
+  const [accountsList, setAccountsList] = useState<
+    { id: string; name: string }[]
+  >([]);
 
   // recarrega a lista de cartões a cada navegação (pega cartões novos)
   useEffect(() => {
@@ -123,6 +129,15 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       .order("name")
       .then(({ data }) =>
         setCards((data ?? []) as { id: string; name: string }[]),
+      );
+
+    supabase
+      .from("accounts")
+      .select("id,name")
+      .eq("archived", false)
+      .order("name")
+      .then(({ data }) =>
+        setAccountsList((data ?? []) as { id: string; name: string }[]),
       );
   }, [pathname]);
 
@@ -147,7 +162,28 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
     [cards],
   );
 
-  const main: (Item | Group)[] = [...TOP, cardsGroup, CADASTROS];
+  const accountsGroup: Group = useMemo(
+    () => ({
+      label: "Extrato das contas",
+      icon: "list-outline",
+      children: accountsList.length
+        ? accountsList.map((a) => ({
+            label: a.name,
+            icon: "wallet-outline" as IconName,
+            href: `/contas/${a.id}`,
+          }))
+        : [
+            {
+              label: "Cadastrar conta",
+              icon: "add-circle-outline" as IconName,
+              href: "/cadastros/contas",
+            },
+          ],
+    }),
+    [accountsList],
+  );
+
+  const main: (Item | Group)[] = [...TOP, accountsGroup, cardsGroup, CADASTROS];
 
   function go(href: string) {
     router.push(href as Href);

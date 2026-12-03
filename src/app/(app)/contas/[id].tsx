@@ -1,0 +1,416 @@
+import { MonthNav } from "@/components/month-nav";
+import { Card, Chip, ErrorText, Muted, Screen, Title } from "@/components/ui";
+import { useTheme } from "@/theme";
+import {
+    formatCents,
+    formatDateBR,
+    friendlyError,
+    monthStartISO,
+    nextMonthStart,
+    todayISO,
+} from "@/utils";
+import { useLocalSearchParams } from "expo-router";
+import { useEffect, useMemo, useState } from "react";
+import { Text, View } from "react-native";
+import { supabase } from "../../../../lib/supabase";
+
+type Acc = {
+  account_id: string;
+  name: string;
+  opening_cents: number;
+  income_cents: number;
+  expense_cents: number;
+  card_payments_cents: number;
+  deposits_cents: number;
+  withdrawals_cents: number;
+  transfers_in_cents: number;
+  transfers_out_cents: number;
+  closing_cents: number;
+};
+type Tx = {
+  id: string;
+  type_id: string;
+  category_id: string | null;
+  card_id: string | null;
+  amount_cents: number;
+  date: string;
+  description: string | null;
+  created_at: string;
+};
+type Mv = {
+  id: string;
+  reserve_id: string;
+  kind: "deposit" | "withdrawal";
+  amount_cents: number;
+  date: string;
+  description: string | null;
+  created_at: string;
+};
+type Tr = {
+  id: string;
+  from_account_id: string;
+  to_account_id: string;
+  amount_cents: number;
+  date: string;
+  description: string | null;
+  created_at: string;
+};
+type Entry = {
+  key: string;
+  date: string;
+  created: string;
+  label: string;
+  sub: string;
+  sign: 1 | -1;
+  cents: number;
+};
+type Filter = "all" | "in" | "out";
+
+function Line({
+  left,
+  right,
+  color,
+  bold,
+}: {
+  left: string;
+  right: string;
+  color?: string;
+  bold?: boolean;
+}) {
+  const t = useTheme();
+  return (
+    <View
+      style={{ flexDirection: "row", justifyContent: "space-between", gap: 12 }}
+    >
+      <Text
+        style={{
+          color: bold ? t.text : t.textMuted,
+          fontWeight: bold ? "700" : "400",
+          flex: 1,
+        }}
+      >
+        {left}
+      </Text>
+      <Text
+        style={{ color: color ?? t.text, fontWeight: bold ? "700" : "600" }}
+      >
+        {right}
+      </Text>
+    </View>
+  );
+}
+
+export default function ExtratoConta() {
+  const t = useTheme();
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const [month, setMonth] = useState(monthStartISO(todayISO()));
+  const [filter, setFilter] = useState<Filter>("all");
+  const [loaded, setLoaded] = useState(false);
+  const [acc, setAcc] = useState<Acc | null>(null);
+  const [txs, setTxs] = useState<Tx[]>([]);
+  const [mvs, setMvs] = useState<Mv[]>([]);
+  const [trs, setTrs] = useState<Tr[]>([]);
+  const [types, setTypes] = useState<
+    { id: string; name: string; effect: 1 | -1 }[]
+  >([]);
+  const [cats, setCats] = useState<{ id: string; name: string }[]>([]);
+  const [reserves, setReserves] = useState<{ id: string; name: string }[]>([]);
+  const [accounts, setAccounts] = useState<{ id: string; name: string }[]>([]);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    setLoaded(false);
+    setFilter("all");
+  }, [id]);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const next = nextMonthStart(month);
+      const [ex, tx, mv, tr, tp, ct, rs, ac] = await Promise.all([
+        supabase.rpc("dashboard_month_accounts", { p_month: month }),
+        supabase
+          .from("transactions")
+          .select(
+            "id,type_id,category_id,card_id,amount_cents,date,description,created_at",
+          )
+          .eq("account_id", id)
+          .gte("date", month)
+          .lt("date", next),
+        supabase
+          .from("reserve_movements")
+          .select("id,reserve_id,kind,amount_cents,date,description,created_at")
+          .eq("account_id", id)
+          .in("kind", ["deposit", "withdrawal"])
+          .gte("date", month)
+          .lt("date", next),
+        supabase
+          .from("transfers")
+          .select(
+            "id,from_account_id,to_account_id,amount_cents,date,description,created_at",
+          )
+          .or(`from_account_id.eq.${id},to_account_id.eq.${id}`)
+          .gte("date", month)
+          .lt("date", next),
+        supabase.from("transaction_types").select("id,name,effect"),
+        supabase.from("categories").select("id,name"),
+        supabase.from("reserves").select("id,name"),
+        supabase.from("accounts").select("id,name"),
+      ]);
+      if (!alive) return;
+      const err =
+        ex.error ??
+        tx.error ??
+        mv.error ??
+        tr.error ??
+        tp.error ??
+        ct.error ??
+        rs.error ??
+        ac.error;
+      if (err) {
+        setError(friendlyError(err));
+        setLoaded(true);
+        return;
+      }
+      setError("");
+      setAcc(
+        ((ex.data ?? []) as Acc[]).find((a) => a.account_id === id) ?? null,
+      );
+      setTxs(tx.data as Tx[]);
+      setMvs(mv.data as Mv[]);
+      setTrs(tr.data as Tr[]);
+      setTypes(tp.data as { id: string; name: string; effect: 1 | -1 }[]);
+      setCats(ct.data as { id: string; name: string }[]);
+      setReserves(rs.data as { id: string; name: string }[]);
+      setAccounts(ac.data as { id: string; name: string }[]);
+      setLoaded(true);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [id, month]);
+
+  const typeMap = useMemo(() => new Map(types.map((x) => [x.id, x])), [types]);
+  const catMap = useMemo(
+    () => new Map(cats.map((c) => [c.id, c.name])),
+    [cats],
+  );
+  const resMap = useMemo(
+    () => new Map(reserves.map((r) => [r.id, r.name])),
+    [reserves],
+  );
+  const accMap = useMemo(
+    () => new Map(accounts.map((a) => [a.id, a.name])),
+    [accounts],
+  );
+
+  // Lista em ordem de data, com o saldo depois de cada movimento
+  const list = useMemo(() => {
+    const entries: Entry[] = [];
+    for (const x of txs) {
+      const tp = typeMap.get(x.type_id);
+      entries.push({
+        key: `t-${x.id}`,
+        date: x.date,
+        created: x.created_at,
+        label:
+          x.description ||
+          (x.category_id ? catMap.get(x.category_id) : undefined) ||
+          tp?.name ||
+          "Lançamento",
+        sub: x.card_id
+          ? "Pagamento de fatura"
+          : `${tp?.name ?? ""}${x.category_id ? ` · ${catMap.get(x.category_id) ?? ""}` : ""}`,
+        sign: tp?.effect === -1 ? -1 : 1,
+        cents: x.amount_cents,
+      });
+    }
+    for (const m of mvs) {
+      entries.push({
+        key: `m-${m.id}`,
+        date: m.date,
+        created: m.created_at,
+        label: `${m.kind === "deposit" ? "Aporte" : "Resgate"} · ${resMap.get(m.reserve_id) ?? "Reserva"}`,
+        sub: m.description || "Reserva (não é despesa)",
+        sign: m.kind === "deposit" ? -1 : 1,
+        cents: m.amount_cents,
+      });
+    }
+    for (const x of trs) {
+      const out = x.from_account_id === id;
+      const other =
+        accMap.get(out ? x.to_account_id : x.from_account_id) ?? "outra conta";
+      entries.push({
+        key: `r-${x.id}`,
+        date: x.date,
+        created: x.created_at,
+        label: out
+          ? `Transferência para ${other}`
+          : `Transferência de ${other}`,
+        sub: x.description || "Transferência entre contas (não é despesa)",
+        sign: out ? -1 : 1,
+        cents: x.amount_cents,
+      });
+    }
+    entries.sort((a, b) =>
+      a.date !== b.date
+        ? a.date < b.date
+          ? -1
+          : 1
+        : a.created < b.created
+          ? -1
+          : a.created > b.created
+            ? 1
+            : 0,
+    );
+    let balance = acc?.opening_cents ?? 0;
+    return entries.map((e) => {
+      balance += e.sign * e.cents;
+      return { ...e, balance };
+    });
+  }, [txs, mvs, trs, typeMap, catMap, resMap, accMap, acc, id]);
+
+  const shown = list.filter((e) =>
+    filter === "all" ? true : filter === "in" ? e.sign === 1 : e.sign === -1,
+  );
+
+  if (!loaded) {
+    return (
+      <Screen>
+        <Muted>Carregando...</Muted>
+      </Screen>
+    );
+  }
+  if (!acc) {
+    return (
+      <Screen>
+        <Muted>{error || "Conta não encontrada."}</Muted>
+      </Screen>
+    );
+  }
+
+  return (
+    <Screen>
+      <MonthNav month={month} onChange={setMonth} />
+      <ErrorText message={error} />
+
+      <Card>
+        <Title>{acc.name}</Title>
+        <Line left="Saldo de abertura" right={formatCents(acc.opening_cents)} />
+        <Line
+          left="(+) Entradas"
+          right={formatCents(acc.income_cents)}
+          color={t.success}
+        />
+        <Line
+          left="(−) Saídas"
+          right={formatCents(acc.expense_cents)}
+          color={t.error}
+        />
+        <Line
+          left="(−) Pagamentos de fatura"
+          right={formatCents(acc.card_payments_cents)}
+          color={t.error}
+        />
+        <Line
+          left="(−) Aportes em reservas"
+          right={formatCents(acc.deposits_cents)}
+        />
+        <Line
+          left="(+) Resgates de reservas"
+          right={formatCents(acc.withdrawals_cents)}
+        />
+        <Line
+          left="(+) Transferências recebidas"
+          right={formatCents(acc.transfers_in_cents)}
+        />
+        <Line
+          left="(−) Transferências enviadas"
+          right={formatCents(acc.transfers_out_cents)}
+        />
+        <View
+          style={{ borderTopWidth: 1, borderTopColor: t.border, paddingTop: 8 }}
+        >
+          <Line
+            left="Saldo final do mês"
+            right={formatCents(acc.closing_cents)}
+            bold
+            color={acc.closing_cents < 0 ? t.error : t.text}
+          />
+        </View>
+        <Muted>
+          Aportes, resgates e transferências não contam como receita nem
+          despesa.
+        </Muted>
+      </Card>
+
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+        <Chip
+          label="Todos"
+          selected={filter === "all"}
+          onPress={() => setFilter("all")}
+        />
+        <Chip
+          label="Entradas"
+          selected={filter === "in"}
+          onPress={() => setFilter("in")}
+        />
+        <Chip
+          label="Saídas"
+          selected={filter === "out"}
+          onPress={() => setFilter("out")}
+        />
+      </View>
+
+      <Card>
+        <Title>Movimentos do mês</Title>
+        {shown.length === 0 ? (
+          <Muted>Nenhum movimento neste filtro.</Muted>
+        ) : null}
+        {shown.map((e) => (
+          <View
+            key={e.key}
+            style={{
+              gap: 2,
+              borderTopWidth: 1,
+              borderTopColor: t.border,
+              paddingTop: 8,
+            }}
+          >
+            <View
+              style={{
+                flexDirection: "row",
+                justifyContent: "space-between",
+                gap: 12,
+              }}
+            >
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: t.text, fontWeight: "600" }}>
+                  {formatDateBR(e.date).slice(0, 5)} · {e.label}
+                </Text>
+                <Muted>{e.sub}</Muted>
+              </View>
+              <Text
+                style={{
+                  color: e.sign === 1 ? t.success : t.error,
+                  fontWeight: "700",
+                }}
+              >
+                {e.sign === 1 ? "+" : "−"} {formatCents(e.cents)}
+              </Text>
+            </View>
+            {filter === "all" ? (
+              <Muted>Saldo após o movimento: {formatCents(e.balance)}</Muted>
+            ) : null}
+          </View>
+        ))}
+        {list.length > 0 ? (
+          <Muted>
+            O saldo após cada movimento só é mostrado no filtro "Todos", porque
+            depende da sequência completa.
+          </Muted>
+        ) : null}
+      </Card>
+    </Screen>
+  );
+}
