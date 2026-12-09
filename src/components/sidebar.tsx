@@ -41,7 +41,7 @@ const BOTTOM: Item[] = [
 
 export function pageTitle(pathname: string): string {
   if (pathname.startsWith("/cartoes/")) return "Cartão de crédito";
-  if (pathname.startsWith("/contas/")) return "Extrato da conta";
+  if (pathname.startsWith("/contas/")) return "Contas Bancárias";
   if (pathname.startsWith("/projetos/")) return "Projeto";
   if (pathname.startsWith("/simulacao/")) return "Cenário";
 
@@ -114,7 +114,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({
     Cadastros: true,
     "Cartões de Crédito": true,
-    "Extrato das contas": true,
+    "Contas Bancárias": true,
   });
   const [accountsList, setAccountsList] = useState<
     { id: string; name: string }[]
@@ -164,7 +164,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
 
   const accountsGroup: Group = useMemo(
     () => ({
-      label: "Extrato das contas",
+      label: "Contas Bancárias",
       icon: "list-outline",
       children: accountsList.length
         ? accountsList.map((a) => ({

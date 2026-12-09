@@ -1,23 +1,23 @@
 import {
-    Btn,
-    Card,
-    Chip,
-    confirmAction,
-    ErrorText,
-    Field,
-    Muted,
-    Title,
+  Btn,
+  Card,
+  Chip,
+  confirmAction,
+  ErrorText,
+  Field,
+  Muted,
+  Title,
 } from "@/components/ui";
 import { useTheme } from "@/theme";
 import {
-    centsToInput,
-    defaultDateFor,
-    formatCents,
-    formatDateBR,
-    friendlyError,
-    nextMonthStart,
-    parseDateBR,
-    parseMoneyToCents,
+  centsToInput,
+  defaultDateFor,
+  formatCents,
+  formatDateBR,
+  friendlyError,
+  nextMonthStart,
+  parseDateBR,
+  parseMoneyToCents,
 } from "@/utils";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Text, View } from "react-native";
@@ -38,9 +38,11 @@ const wrap = { flexDirection: "row", flexWrap: "wrap", gap: 8 } as const;
 export function Transferencias({
   month,
   onChanged,
+  accountId,
 }: {
   month: string;
   onChanged: () => void;
+  accountId?: string;
 }) {
   const t = useTheme();
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -56,15 +58,17 @@ export function Transferencias({
   const [desc, setDesc] = useState("");
 
   const load = useCallback(async () => {
+    let q = supabase
+      .from("transfers")
+      .select("id,from_account_id,to_account_id,amount_cents,date,description")
+      .gte("date", month)
+      .lt("date", nextMonthStart(month));
+    if (accountId) {
+      q = q.or(`from_account_id.eq.${accountId},to_account_id.eq.${accountId}`);
+    }
     const [ac, tr] = await Promise.all([
       supabase.from("accounts").select("id,name,archived").order("name"),
-      supabase
-        .from("transfers")
-        .select(
-          "id,from_account_id,to_account_id,amount_cents,date,description",
-        )
-        .gte("date", month)
-        .lt("date", nextMonthStart(month))
+      q
         .order("date", { ascending: false })
         .order("created_at", { ascending: false }),
     ]);
@@ -72,7 +76,7 @@ export function Transferencias({
     if (err) return setError(friendlyError(err));
     setAccounts(ac.data as Account[]);
     setItems(tr.data as Tr[]);
-  }, [month]);
+  }, [month, accountId]);
 
   useEffect(() => {
     load();
@@ -97,8 +101,9 @@ export function Transferencias({
 
   function openNew() {
     reset();
-    setFrom(active[0]?.id ?? "");
-    setTo(active[1]?.id ?? "");
+    const origin = accountId ?? active[0]?.id ?? "";
+    setFrom(origin);
+    setTo(active.find((a) => a.id !== origin)?.id ?? "");
     setDate(formatDateBR(defaultDateFor(month)));
     setMode("new");
   }

@@ -1,13 +1,29 @@
 import { MonthNav } from "@/components/month-nav";
-import { Card, Chip, ErrorText, Muted, Screen, Title } from "@/components/ui";
+import { Transferencias } from "@/components/transferencias";
+import {
+  Btn,
+  Card,
+  Chip,
+  confirmAction,
+  ErrorText,
+  Field,
+  Muted,
+  Screen,
+  Title,
+} from "@/components/ui";
 import { useTheme } from "@/theme";
 import {
-    formatCents,
-    formatDateBR,
-    friendlyError,
-    monthStartISO,
-    nextMonthStart,
-    todayISO,
+  addMonths,
+  centsToInput,
+  defaultDateFor,
+  formatCents,
+  formatDateBR,
+  friendlyError,
+  monthStartISO,
+  nextMonthStart,
+  parseDateBR,
+  parseMoneyToCents,
+  todayISO,
 } from "@/utils";
 import { useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
@@ -32,6 +48,7 @@ type Tx = {
   type_id: string;
   category_id: string | null;
   card_id: string | null;
+  planned_entry_id: string | null;
   amount_cents: number;
   date: string;
   description: string | null;
@@ -55,8 +72,18 @@ type Tr = {
   description: string | null;
   created_at: string;
 };
+type TType = { id: string; name: string; effect: 1 | -1; archived: boolean };
+type Cat = { id: string; name: string; type_id: string; archived: boolean };
+type PlannedOpt = {
+  planned_entry_id: string;
+  description: string;
+  planned_date: string;
+  planned_cents: number;
+  realized_cents: number;
+};
 type Entry = {
   key: string;
+  txId?: string;
   date: string;
   created: string;
   label: string;
@@ -65,6 +92,8 @@ type Entry = {
   cents: number;
 };
 type Filter = "all" | "in" | "out";
+
+const wrap = { flexDirection: "row", flexWrap: "wrap", gap: 8 } as const;
 
 function Line({
   left,
@@ -100,27 +129,40 @@ function Line({
   );
 }
 
-export default function ExtratoConta() {
+export default function ContaBancaria() {
   const t = useTheme();
   const { id } = useLocalSearchParams<{ id: string }>();
   const [month, setMonth] = useState(monthStartISO(todayISO()));
   const [filter, setFilter] = useState<Filter>("all");
+  const [tick, setTick] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [acc, setAcc] = useState<Acc | null>(null);
   const [txs, setTxs] = useState<Tx[]>([]);
   const [mvs, setMvs] = useState<Mv[]>([]);
   const [trs, setTrs] = useState<Tr[]>([]);
-  const [types, setTypes] = useState<
-    { id: string; name: string; effect: 1 | -1 }[]
-  >([]);
-  const [cats, setCats] = useState<{ id: string; name: string }[]>([]);
+  const [types, setTypes] = useState<TType[]>([]);
+  const [cats, setCats] = useState<Cat[]>([]);
   const [reserves, setReserves] = useState<{ id: string; name: string }[]>([]);
   const [accounts, setAccounts] = useState<{ id: string; name: string }[]>([]);
+  const [options, setOptions] = useState<PlannedOpt[]>([]);
   const [error, setError] = useState("");
+
+  // mode: null (fechado) | "new" | id do lançamento em edição
+  const [mode, setMode] = useState<string | null>(null);
+  const [fType, setFType] = useState("");
+  const [fCat, setFCat] = useState<string | null>(null);
+  const [fPlanned, setFPlanned] = useState<string | null>(null);
+  const [fAmount, setFAmount] = useState("");
+  const [fDate, setFDate] = useState(formatDateBR(defaultDateFor(month)));
+  const [fDesc, setFDesc] = useState("");
+
+  const reload = () => setTick((n) => n + 1);
 
   useEffect(() => {
     setLoaded(false);
     setFilter("all");
+    setMode(null);
+    setError("");
   }, [id]);
 
   useEffect(() => {
@@ -132,7 +174,7 @@ export default function ExtratoConta() {
         supabase
           .from("transactions")
           .select(
-            "id,type_id,category_id,card_id,amount_cents,date,description,created_at",
+            "id,type_id,category_id,card_id,planned_entry_id,amount_cents,date,description,created_at",
           )
           .eq("account_id", id)
           .gte("date", month)
@@ -152,8 +194,14 @@ export default function ExtratoConta() {
           .or(`from_account_id.eq.${id},to_account_id.eq.${id}`)
           .gte("date", month)
           .lt("date", next),
-        supabase.from("transaction_types").select("id,name,effect"),
-        supabase.from("categories").select("id,name"),
+        supabase
+          .from("transaction_types")
+          .select("id,name,effect,archived")
+          .order("name"),
+        supabase
+          .from("categories")
+          .select("id,name,type_id,archived")
+          .order("name"),
         supabase.from("reserves").select("id,name"),
         supabase.from("accounts").select("id,name"),
       ]);
@@ -172,15 +220,14 @@ export default function ExtratoConta() {
         setLoaded(true);
         return;
       }
-      setError("");
       setAcc(
         ((ex.data ?? []) as Acc[]).find((a) => a.account_id === id) ?? null,
       );
       setTxs(tx.data as Tx[]);
       setMvs(mv.data as Mv[]);
       setTrs(tr.data as Tr[]);
-      setTypes(tp.data as { id: string; name: string; effect: 1 | -1 }[]);
-      setCats(ct.data as { id: string; name: string }[]);
+      setTypes(tp.data as TType[]);
+      setCats(ct.data as Cat[]);
       setReserves(rs.data as { id: string; name: string }[]);
       setAccounts(ac.data as { id: string; name: string }[]);
       setLoaded(true);
@@ -188,7 +235,7 @@ export default function ExtratoConta() {
     return () => {
       alive = false;
     };
-  }, [id, month]);
+  }, [id, month, tick]);
 
   const typeMap = useMemo(() => new Map(types.map((x) => [x.id, x])), [types]);
   const catMap = useMemo(
@@ -203,6 +250,31 @@ export default function ExtratoConta() {
     () => new Map(accounts.map((a) => [a.id, a.name])),
     [accounts],
   );
+  const txMap = useMemo(() => new Map(txs.map((x) => [x.id, x])), [txs]);
+
+  // Previstos que este lançamento pode cumprir: mesmo tipo, mês anterior até o mês da data
+  const parsedDate = parseDateBR(fDate);
+  useEffect(() => {
+    if (mode === null || !fType || !parsedDate) {
+      setOptions([]);
+      return;
+    }
+    supabase
+      .from("planned_vs_actual")
+      .select(
+        "planned_entry_id,description,planned_date,planned_cents,realized_cents",
+      )
+      .eq("type_id", fType)
+      .gte("planned_date", addMonths(parsedDate, -1))
+      .lt("planned_date", nextMonthStart(parsedDate))
+      .order("planned_date")
+      .then(({ data }) => setOptions((data ?? []) as PlannedOpt[]));
+  }, [mode, fType, parsedDate, tick]);
+
+  const visibleOptions = options.filter(
+    (o) =>
+      o.realized_cents < o.planned_cents || o.planned_entry_id === fPlanned,
+  );
 
   // Lista em ordem de data, com o saldo depois de cada movimento
   const list = useMemo(() => {
@@ -211,6 +283,7 @@ export default function ExtratoConta() {
       const tp = typeMap.get(x.type_id);
       entries.push({
         key: `t-${x.id}`,
+        txId: x.card_id ? undefined : x.id,
         date: x.date,
         created: x.created_at,
         label:
@@ -219,7 +292,7 @@ export default function ExtratoConta() {
           tp?.name ||
           "Lançamento",
         sub: x.card_id
-          ? "Pagamento de fatura"
+          ? "Pagamento de fatura (edite na tela do cartão)"
           : `${tp?.name ?? ""}${x.category_id ? ` · ${catMap.get(x.category_id) ?? ""}` : ""}`,
         sign: tp?.effect === -1 ? -1 : 1,
         cents: x.amount_cents,
@@ -231,7 +304,7 @@ export default function ExtratoConta() {
         date: m.date,
         created: m.created_at,
         label: `${m.kind === "deposit" ? "Aporte" : "Resgate"} · ${resMap.get(m.reserve_id) ?? "Reserva"}`,
-        sub: m.description || "Reserva (não é despesa)",
+        sub: m.description || "Reserva (edite em Reservas)",
         sign: m.kind === "deposit" ? -1 : 1,
         cents: m.amount_cents,
       });
@@ -247,7 +320,8 @@ export default function ExtratoConta() {
         label: out
           ? `Transferência para ${other}`
           : `Transferência de ${other}`,
-        sub: x.description || "Transferência entre contas (não é despesa)",
+        sub:
+          x.description || "Transferência entre contas (edite no bloco abaixo)",
         sign: out ? -1 : 1,
         cents: x.amount_cents,
       });
@@ -274,6 +348,92 @@ export default function ExtratoConta() {
     filter === "all" ? true : filter === "in" ? e.sign === 1 : e.sign === -1,
   );
 
+  // ---------- formulário de lançamento ----------
+  function resetForm() {
+    setMode(null);
+    setFCat(null);
+    setFPlanned(null);
+    setFAmount("");
+    setFDesc("");
+    setFDate(formatDateBR(defaultDateFor(month)));
+    setError("");
+  }
+
+  function openNew(effect: 1 | -1) {
+    resetForm();
+    const first = types.find((x) => x.effect === effect && !x.archived);
+    if (!first) {
+      setError(
+        effect === 1
+          ? "Cadastre antes um tipo que soma (receita) em Cadastros → Tipos."
+          : "Cadastre antes um tipo que subtrai (despesa) em Cadastros → Tipos.",
+      );
+      return;
+    }
+    setFType(first.id);
+    setMode("new");
+  }
+
+  function edit(txId: string) {
+    const x = txMap.get(txId);
+    if (!x) return;
+    setMode(x.id);
+    setFType(x.type_id);
+    setFCat(x.category_id);
+    setFPlanned(x.planned_entry_id);
+    setFAmount(centsToInput(x.amount_cents));
+    setFDate(formatDateBR(x.date));
+    setFDesc(x.description ?? "");
+    setError("");
+  }
+
+  function pickPlanned(o: PlannedOpt) {
+    if (fPlanned === o.planned_entry_id) return setFPlanned(null);
+    setFPlanned(o.planned_entry_id);
+    if (!fDesc.trim()) setFDesc(o.description);
+    const rest = o.planned_cents - o.realized_cents;
+    if (!fAmount.trim() && rest > 0) setFAmount(centsToInput(rest));
+  }
+
+  async function save() {
+    setError("");
+    if (!fType) return setError("Escolha o tipo.");
+    const cents = parseMoneyToCents(fAmount);
+    if (cents === null || cents <= 0)
+      return setError(
+        "Informe um valor maior que zero. Use o formato 1.234,56",
+      );
+    const iso = parseDateBR(fDate);
+    if (!iso) return setError("Data inválida. Use DD/MM/AAAA.");
+    const payload = {
+      account_id: id,
+      type_id: fType,
+      category_id: fCat,
+      planned_entry_id: fPlanned,
+      amount_cents: cents,
+      date: iso,
+      description: fDesc.trim() || null,
+    };
+    const { error } =
+      mode === "new"
+        ? await supabase.from("transactions").insert(payload)
+        : await supabase.from("transactions").update(payload).eq("id", mode!);
+    if (error) return setError(friendlyError(error));
+    resetForm();
+    if (monthStartISO(iso) !== month) setMonth(monthStartISO(iso));
+    else reload();
+  }
+
+  async function remove(txId: string) {
+    if (!(await confirmAction("Excluir este lançamento?"))) return;
+    const { error } = await supabase
+      .from("transactions")
+      .delete()
+      .eq("id", txId);
+    if (error) setError(friendlyError(error));
+    else reload();
+  }
+
   if (!loaded) {
     return (
       <Screen>
@@ -289,10 +449,100 @@ export default function ExtratoConta() {
     );
   }
 
+  const curType = typeMap.get(fType);
+  const formCard = (
+    <Card>
+      <Title>
+        {mode === "new"
+          ? curType?.effect === 1
+            ? "Nova receita"
+            : "Nova despesa"
+          : "Editar lançamento"}{" "}
+        em {acc.name}
+      </Title>
+
+      <Muted>Tipo</Muted>
+      <View style={wrap}>
+        {types
+          .filter((x) => !x.archived || x.id === fType)
+          .map((x) => (
+            <Chip
+              key={x.id}
+              label={`${x.name} ${x.effect === 1 ? "(+)" : "(−)"}`}
+              selected={fType === x.id}
+              onPress={() => {
+                setFType(x.id);
+                setFCat(null);
+                setFPlanned(null);
+              }}
+            />
+          ))}
+      </View>
+
+      <Muted>Categoria</Muted>
+      <View style={wrap}>
+        <Chip
+          label="Sem categoria"
+          selected={fCat === null}
+          onPress={() => setFCat(null)}
+        />
+        {cats
+          .filter((c) => c.type_id === fType && (!c.archived || c.id === fCat))
+          .map((c) => (
+            <Chip
+              key={c.id}
+              label={c.name}
+              selected={fCat === c.id}
+              onPress={() => setFCat(c.id)}
+            />
+          ))}
+      </View>
+
+      <Field
+        label="Valor (R$)"
+        value={fAmount}
+        onChangeText={setFAmount}
+        placeholder="0,00"
+        keyboardType="numbers-and-punctuation"
+      />
+      <Field
+        label="Data (DD/MM/AAAA)"
+        value={fDate}
+        onChangeText={setFDate}
+        keyboardType="numbers-and-punctuation"
+      />
+      <Field
+        label="Descrição (opcional)"
+        value={fDesc}
+        onChangeText={setFDesc}
+        placeholder="Ex.: Mercado do mês"
+      />
+
+      <Muted>Cumpre qual previsto? (opcional)</Muted>
+      {visibleOptions.length === 0 ? (
+        <Muted>Nenhum previsto pendente deste tipo no período.</Muted>
+      ) : (
+        <View style={wrap}>
+          {visibleOptions.map((o) => (
+            <Chip
+              key={o.planned_entry_id}
+              label={`${formatDateBR(o.planned_date).slice(0, 5)} · ${o.description} · ${formatCents(o.planned_cents - o.realized_cents)}`}
+              selected={fPlanned === o.planned_entry_id}
+              onPress={() => pickPlanned(o)}
+            />
+          ))}
+        </View>
+      )}
+
+      <ErrorText message={error} />
+      <Btn label="Salvar" onPress={save} />
+      <Btn label="Cancelar" variant="outline" onPress={resetForm} />
+    </Card>
+  );
+
   return (
     <Screen>
       <MonthNav month={month} onChange={setMonth} />
-      <ErrorText message={error} />
 
       <Card>
         <Title>{acc.name}</Title>
@@ -344,7 +594,21 @@ export default function ExtratoConta() {
         </Muted>
       </Card>
 
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+      {mode === "new" ? (
+        formCard
+      ) : (
+        <View style={wrap}>
+          <Btn label="+ Receita" onPress={() => openNew(1)} />
+          <Btn
+            label="+ Despesa"
+            variant="outline"
+            onPress={() => openNew(-1)}
+          />
+        </View>
+      )}
+      {mode === null ? <ErrorText message={error} /> : null}
+
+      <View style={wrap}>
         <Chip
           label="Todos"
           selected={filter === "all"}
@@ -367,43 +631,63 @@ export default function ExtratoConta() {
         {shown.length === 0 ? (
           <Muted>Nenhum movimento neste filtro.</Muted>
         ) : null}
-        {shown.map((e) => (
-          <View
-            key={e.key}
-            style={{
-              gap: 2,
-              borderTopWidth: 1,
-              borderTopColor: t.border,
-              paddingTop: 8,
-            }}
-          >
+        {shown.map((e) => {
+          if (e.txId && mode === e.txId)
+            return <View key={e.key}>{formCard}</View>;
+          return (
             <View
+              key={e.key}
               style={{
-                flexDirection: "row",
-                justifyContent: "space-between",
-                gap: 12,
+                gap: 6,
+                borderTopWidth: 1,
+                borderTopColor: t.border,
+                paddingTop: 8,
               }}
             >
-              <View style={{ flex: 1 }}>
-                <Text style={{ color: t.text, fontWeight: "600" }}>
-                  {formatDateBR(e.date).slice(0, 5)} · {e.label}
-                </Text>
-                <Muted>{e.sub}</Muted>
-              </View>
-              <Text
+              <View
                 style={{
-                  color: e.sign === 1 ? t.success : t.error,
-                  fontWeight: "700",
+                  flexDirection: "row",
+                  justifyContent: "space-between",
+                  gap: 12,
                 }}
               >
-                {e.sign === 1 ? "+" : "−"} {formatCents(e.cents)}
-              </Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: t.text, fontWeight: "600" }}>
+                    {formatDateBR(e.date).slice(0, 5)} · {e.label}
+                  </Text>
+                  <Muted>{e.sub}</Muted>
+                </View>
+                <Text
+                  style={{
+                    color: e.sign === 1 ? t.success : t.error,
+                    fontWeight: "700",
+                  }}
+                >
+                  {e.sign === 1 ? "+" : "−"} {formatCents(e.cents)}
+                </Text>
+              </View>
+              {filter === "all" ? (
+                <Muted>Saldo após o movimento: {formatCents(e.balance)}</Muted>
+              ) : null}
+              {e.txId ? (
+                <View style={wrap}>
+                  <Btn
+                    small
+                    variant="outline"
+                    label="Editar"
+                    onPress={() => edit(e.txId!)}
+                  />
+                  <Btn
+                    small
+                    variant="danger"
+                    label="Excluir"
+                    onPress={() => remove(e.txId!)}
+                  />
+                </View>
+              ) : null}
             </View>
-            {filter === "all" ? (
-              <Muted>Saldo após o movimento: {formatCents(e.balance)}</Muted>
-            ) : null}
-          </View>
-        ))}
+          );
+        })}
         {list.length > 0 ? (
           <Muted>
             O saldo após cada movimento só é mostrado no filtro "Todos", porque
@@ -411,6 +695,8 @@ export default function ExtratoConta() {
           </Muted>
         ) : null}
       </Card>
+
+      <Transferencias month={month} accountId={id} onChanged={reload} />
     </Screen>
   );
 }
