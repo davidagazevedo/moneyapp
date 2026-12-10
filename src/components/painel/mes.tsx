@@ -2,14 +2,14 @@ import { MonthNav } from "@/components/month-nav";
 import { Card, ErrorText, Muted, Title } from "@/components/ui";
 import { useTheme } from "@/theme";
 import {
-    formatCents,
-    formatDateBR,
-    friendlyError,
-    monthStartISO,
-    nextMonthStart,
-    todayISO,
+  formatCents,
+  friendlyError,
+  monthStartISO,
+  nextMonthStart,
+  todayISO,
 } from "@/utils";
 import { Ionicons } from "@expo/vector-icons";
+import { Href, useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { supabase } from "../../../lib/supabase";
@@ -19,43 +19,15 @@ type Acc = {
   name: string;
   archived: boolean;
   opening_cents: number;
-  income_cents: number;
-  expense_cents: number;
-  card_payments_cents: number;
-  deposits_cents: number;
-  withdrawals_cents: number;
-  transfers_in_cents: number;
-  transfers_out_cents: number;
   closing_cents: number;
 };
 type Tx = {
-  id: string;
-  account_id: string;
   type_id: string;
   card_id: string | null;
   planned_entry_id: string | null;
   amount_cents: number;
-  date: string;
-  description: string | null;
 };
-type Mv = {
-  id: string;
-  reserve_id: string;
-  kind: "deposit" | "withdrawal";
-  account_id: string;
-  amount_cents: number;
-  date: string;
-  description: string | null;
-};
-type Tr = {
-  id: string;
-  from_account_id: string;
-  to_account_id: string;
-  amount_cents: number;
-  date: string;
-  description: string | null;
-};
-type TType = { id: string; name: string; effect: 1 | -1 };
+type TType = { id: string; effect: 1 | -1 };
 type Planned = {
   type_id: string;
   planned_cents: number;
@@ -100,44 +72,28 @@ function Line({
 
 export function Mes() {
   const t = useTheme();
+  const router = useRouter();
   const [month, setMonth] = useState(monthStartISO(todayISO()));
   const [accs, setAccs] = useState<Acc[]>([]);
   const [txs, setTxs] = useState<Tx[]>([]);
-  const [mvs, setMvs] = useState<Mv[]>([]);
   const [types, setTypes] = useState<TType[]>([]);
-  const [reserves, setReserves] = useState<{ id: string; name: string }[]>([]);
   const [planned, setPlanned] = useState<Planned[]>([]);
   const [invoices, setInvoices] = useState<Inv[]>([]);
   const [deps, setDeps] = useState<Dep[]>([]);
-  const [open, setOpen] = useState<string | null>(null);
   const [error, setError] = useState("");
-  const [trs, setTrs] = useState<Tr[]>([]);
 
   useEffect(() => {
     let alive = true;
-    setOpen(null);
     (async () => {
       const next = nextMonthStart(month);
-      const [ac, tx, mv, tp, rs, pl, iv, dp, tf] = await Promise.all([
+      const [ac, tx, tp, pl, iv, dp] = await Promise.all([
         supabase.rpc("dashboard_month_accounts", { p_month: month }),
         supabase
           .from("transactions")
-          .select(
-            "id,account_id,type_id,card_id,planned_entry_id,amount_cents,date,description",
-          )
+          .select("type_id,card_id,planned_entry_id,amount_cents")
           .gte("date", month)
-          .lt("date", next)
-          .order("date"),
-        supabase
-          .from("reserve_movements")
-          .select("id,reserve_id,kind,account_id,amount_cents,date,description")
-          .in("kind", ["deposit", "withdrawal"])
-          .not("account_id", "is", null)
-          .gte("date", month)
-          .lt("date", next)
-          .order("date"),
-        supabase.from("transaction_types").select("id,name,effect"),
-        supabase.from("reserves").select("id,name"),
+          .lt("date", next),
+        supabase.from("transaction_types").select("id,effect"),
         supabase
           .from("planned_vs_actual")
           .select("type_id,planned_cents,realized_cents")
@@ -152,34 +108,15 @@ export function Mes() {
           .from("planned_deposits_vs_actual")
           .select("planned_cents,realized_cents")
           .eq("month", month),
-        supabase
-          .from("transfers")
-          .select(
-            "id,from_account_id,to_account_id,amount_cents,date,description",
-          )
-          .gte("date", month)
-          .lt("date", next)
-          .order("date"),
       ]);
       if (!alive) return;
       const err =
-        ac.error ??
-        tx.error ??
-        mv.error ??
-        tp.error ??
-        rs.error ??
-        pl.error ??
-        iv.error ??
-        dp.error ??
-        tf.error;
+        ac.error ?? tx.error ?? tp.error ?? pl.error ?? iv.error ?? dp.error;
       if (err) return setError(friendlyError(err));
       setError("");
       setAccs((ac.data ?? []) as Acc[]);
       setTxs(tx.data as Tx[]);
-      setMvs(mv.data as Mv[]);
-      setTrs(tf.data as Tr[]);
       setTypes(tp.data as TType[]);
-      setReserves(rs.data as { id: string; name: string }[]);
       setPlanned(pl.data as Planned[]);
       setInvoices(iv.data as Inv[]);
       setDeps(dp.data as Dep[]);
@@ -189,10 +126,9 @@ export function Mes() {
     };
   }, [month]);
 
-  const typeMap = useMemo(() => new Map(types.map((x) => [x.id, x])), [types]);
-  const resMap = useMemo(
-    () => new Map(reserves.map((r) => [r.id, r.name])),
-    [reserves],
+  const typeMap = useMemo(
+    () => new Map(types.map((x) => [x.id, x.effect])),
+    [types],
   );
   const shown = useMemo(() => accs.filter((a) => !a.archived), [accs]);
   const totals = useMemo(
@@ -212,7 +148,7 @@ export function Mes() {
       fExp = 0;
     for (const p of planned) {
       const left = Math.max(p.planned_cents - p.realized_cents, 0);
-      if (typeMap.get(p.type_id)?.effect === 1) {
+      if (typeMap.get(p.type_id) === 1) {
         pInc += p.planned_cents;
         rInc += p.realized_cents;
         fInc += left;
@@ -238,7 +174,7 @@ export function Mes() {
       freeExp = 0;
     for (const x of txs) {
       if (x.planned_entry_id !== null || x.card_id !== null) continue;
-      if (typeMap.get(x.type_id)?.effect === 1) freeInc += x.amount_cents;
+      if (typeMap.get(x.type_id) === 1) freeInc += x.amount_cents;
       else freeExp += x.amount_cents;
     }
     return {
@@ -263,63 +199,6 @@ export function Mes() {
   const toPay = plan.fExp + plan.fCard + plan.fDep;
   const projected = totals.closing + plan.fInc - toPay;
 
-  function movements(accountId: string) {
-    const list: {
-      key: string;
-      date: string;
-      label: string;
-      sub: string;
-      sign: 1 | -1;
-      cents: number;
-    }[] = [];
-    for (const x of txs) {
-      if (x.account_id !== accountId) continue;
-      const tp = typeMap.get(x.type_id);
-      list.push({
-        key: x.id,
-        date: x.date,
-        label: x.description || tp?.name || "Lançamento",
-        sub: x.card_id ? "Pagamento de fatura" : (tp?.name ?? ""),
-        sign: tp?.effect === -1 ? -1 : 1,
-        cents: x.amount_cents,
-      });
-    }
-    for (const m of mvs) {
-      if (m.account_id !== accountId) continue;
-      list.push({
-        key: m.id,
-        date: m.date,
-        label: `${m.kind === "deposit" ? "Aporte" : "Resgate"} · ${resMap.get(m.reserve_id) ?? "Reserva"}`,
-        sub: "Reserva (não é despesa)",
-        sign: m.kind === "deposit" ? -1 : 1,
-        cents: m.amount_cents,
-      });
-    }
-    for (const x of trs) {
-      if (x.from_account_id !== accountId && x.to_account_id !== accountId)
-        continue;
-      const out = x.from_account_id === accountId;
-      const other =
-        accs.find(
-          (a) => a.account_id === (out ? x.to_account_id : x.from_account_id),
-        )?.name ?? "outra conta";
-      list.push({
-        key: x.id,
-        date: x.date,
-        label: out
-          ? `Transferência para ${other}`
-          : `Transferência de ${other}`,
-        sub: x.description || "Transferência entre contas (não é despesa)",
-        sign: out ? -1 : 1,
-        cents: x.amount_cents,
-      });
-    }
-
-    return list.sort((a, b) =>
-      a.date < b.date ? -1 : a.date > b.date ? 1 : 0,
-    );
-  }
-
   return (
     <>
       <MonthNav month={month} onChange={setMonth} />
@@ -336,134 +215,38 @@ export function Mes() {
         />
         <Muted>
           Abertura do mês: {formatCents(totals.opening)}. Toque numa conta para
-          ver o extrato.
+          ver os movimentos e lançar dentro dela.
         </Muted>
-      </Card>
-
-      {shown.map((a) => {
-        const isOpen = open === a.account_id;
-        const list = isOpen ? movements(a.account_id) : [];
-        return (
-          <Card key={a.account_id}>
-            <Pressable
-              onPress={() => setOpen(isOpen ? null : a.account_id)}
-              style={{ flexDirection: "row", alignItems: "center", gap: 12 }}
+        {shown.map((a) => (
+          <Pressable
+            key={a.account_id}
+            accessibilityRole="button"
+            onPress={() => router.push(`/contas/${a.account_id}` as Href)}
+            style={({ pressed }) => ({
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 8,
+              paddingVertical: 8,
+              paddingHorizontal: 4,
+              borderRadius: 8,
+              backgroundColor: pressed ? t.border : "transparent",
+            })}
+          >
+            <Text style={{ flex: 1, color: t.text, fontWeight: "600" }}>
+              {a.name}
+            </Text>
+            <Text
+              style={{
+                color: a.closing_cents < 0 ? t.error : t.text,
+                fontWeight: "600",
+              }}
             >
-              <Text
-                style={{
-                  flex: 1,
-                  color: t.text,
-                  fontWeight: "700",
-                  fontSize: 16,
-                }}
-              >
-                {a.name}
-              </Text>
-              <Text
-                style={{
-                  color: a.closing_cents < 0 ? t.error : t.text,
-                  fontWeight: "700",
-                }}
-              >
-                {formatCents(a.closing_cents)}
-              </Text>
-              <Ionicons
-                name={isOpen ? "chevron-up" : "chevron-down"}
-                size={18}
-                color={t.textMuted}
-              />
-            </Pressable>
-
-            {isOpen ? (
-              <View style={{ gap: 8 }}>
-                <Line
-                  left="Saldo de abertura"
-                  right={formatCents(a.opening_cents)}
-                />
-                <Line
-                  left="(+) Entradas"
-                  right={formatCents(a.income_cents)}
-                  color={t.success}
-                />
-                <Line
-                  left="(−) Saídas"
-                  right={formatCents(a.expense_cents)}
-                  color={t.error}
-                />
-                <Line
-                  left="(−) Pagamentos de fatura"
-                  right={formatCents(a.card_payments_cents)}
-                  color={t.error}
-                />
-                <Line
-                  left="(−) Aportes em reservas"
-                  right={formatCents(a.deposits_cents)}
-                />
-                <Line
-                  left="(+) Resgates de reservas"
-                  right={formatCents(a.withdrawals_cents)}
-                />
-                <Line
-                  left="(+) Transferências recebidas"
-                  right={formatCents(a.transfers_in_cents)}
-                />
-                <Line
-                  left="(−) Transferências enviadas"
-                  right={formatCents(a.transfers_out_cents)}
-                />
-                <View
-                  style={{
-                    borderTopWidth: 1,
-                    borderTopColor: t.border,
-                    paddingTop: 8,
-                  }}
-                >
-                  <Line
-                    left="Saldo final"
-                    right={formatCents(a.closing_cents)}
-                    bold
-                    color={a.closing_cents < 0 ? t.error : t.text}
-                  />
-                </View>
-
-                <Text
-                  style={{ color: t.text, fontWeight: "700", marginTop: 4 }}
-                >
-                  Movimentos do mês
-                </Text>
-                {list.length === 0 ? (
-                  <Muted>Nenhum movimento neste mês.</Muted>
-                ) : null}
-                {list.map((m) => (
-                  <View
-                    key={m.key}
-                    style={{
-                      flexDirection: "row",
-                      justifyContent: "space-between",
-                      gap: 12,
-                    }}
-                  >
-                    <View style={{ flex: 1 }}>
-                      <Text style={{ color: t.text }}>
-                        {formatDateBR(m.date).slice(0, 5)} · {m.label}
-                      </Text>
-                      <Muted>{m.sub}</Muted>
-                    </View>
-                    <Text
-                      style={{
-                        color: m.sign === 1 ? t.success : t.error,
-                        fontWeight: "600",
-                      }}
-                    >
-                      {m.sign === 1 ? "+" : "−"} {formatCents(m.cents)}
-                    </Text>
-                  </View>
-                ))}
-              </View>
-            ) : null}
-          </Card>
-        );
-      })}
+              {formatCents(a.closing_cents)}
+            </Text>
+            <Ionicons name="chevron-forward" size={18} color={t.textMuted} />
+          </Pressable>
+        ))}
+      </Card>
 
       <Card>
         <Title>Previsto x realizado</Title>

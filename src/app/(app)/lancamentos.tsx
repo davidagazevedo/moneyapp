@@ -25,8 +25,10 @@ import {
   parseMoneyToCents,
   todayISO,
 } from "@/utils";
+import { Ionicons } from "@expo/vector-icons";
+import { Href, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { supabase } from "../../../lib/supabase";
 
 type Account = { id: string; name: string; archived: boolean };
@@ -61,6 +63,7 @@ const wrap = { flexDirection: "row", flexWrap: "wrap", gap: 8 } as const;
 
 export default function Lancamentos() {
   const t = useTheme();
+  const router = useRouter();
   const [month, setMonth] = useState(monthStartISO(todayISO()));
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [types, setTypes] = useState<TType[]>([]);
@@ -379,14 +382,23 @@ export default function Lancamentos() {
           balances
             .filter((b) => !b.archived)
             .map((b) => (
-              <View
+              <Pressable
                 key={b.account_id}
-                style={{
+                accessibilityRole="button"
+                onPress={() => router.push(`/contas/${b.account_id}` as Href)}
+                style={({ pressed }) => ({
                   flexDirection: "row",
-                  justifyContent: "space-between",
-                }}
+                  alignItems: "center",
+                  gap: 8,
+                  paddingVertical: 8,
+                  paddingHorizontal: 4,
+                  borderRadius: 8,
+                  backgroundColor: pressed ? t.border : "transparent",
+                })}
               >
-                <Text style={{ color: t.text }}>{b.name}</Text>
+                <Text style={{ flex: 1, color: t.text, fontWeight: "600" }}>
+                  {b.name}
+                </Text>
                 <Text
                   style={{
                     color: b.balance_cents < 0 ? t.error : t.text,
@@ -395,10 +407,18 @@ export default function Lancamentos() {
                 >
                   {formatCents(b.balance_cents)}
                 </Text>
-              </View>
+                <Ionicons
+                  name="chevron-forward"
+                  size={18}
+                  color={t.textMuted}
+                />
+              </Pressable>
             ))
         )}
-        <Muted>O saldo inclui todos os lançamentos, de qualquer data.</Muted>
+        <Muted>
+          Toque numa conta para ver os movimentos e lançar dentro dela. O saldo
+          inclui todos os lançamentos, de qualquer data.
+        </Muted>
       </Card>
 
       <Card>
