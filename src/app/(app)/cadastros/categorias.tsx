@@ -1,26 +1,30 @@
+import { ActionSheet, SheetState, TapRow } from "@/components/actions";
 import {
-    Btn,
-    Card,
-    Chip,
-    confirmAction,
-    ErrorText,
-    Field,
-    Muted,
-    Screen,
-    Title,
+  Btn,
+  Card,
+  Chip,
+  confirmAction,
+  ErrorText,
+  Field,
+  Muted,
+  Screen,
+  Title,
 } from "@/components/ui";
+import { useTheme } from "@/theme";
 import { friendlyError } from "@/utils";
 import { useCallback, useEffect, useState } from "react";
-import { View } from "react-native";
+import { Text, View } from "react-native";
 import { supabase } from "../../../../lib/supabase";
 
 type TType = { id: string; name: string; effect: 1 | -1; archived: boolean };
 type Cat = { id: string; name: string; type_id: string; archived: boolean };
 
 export default function Categorias() {
+  const t = useTheme();
   const [types, setTypes] = useState<TType[]>([]);
   const [cats, setCats] = useState<Cat[]>([]);
   const [error, setError] = useState("");
+  const [sheet, setSheet] = useState<SheetState>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [typeId, setTypeId] = useState("");
@@ -47,7 +51,7 @@ export default function Categorias() {
     load();
   }, [load]);
 
-  const activeTypes = types.filter((t) => !t.archived);
+  const activeTypes = types.filter((x) => !x.archived);
 
   // seleciona o primeiro tipo ativo quando a lista chega
   useEffect(() => {
@@ -99,6 +103,27 @@ export default function Categorias() {
     else load();
   }
 
+  function openSheet(c: Cat, typeName: string) {
+    setSheet({
+      title: c.name,
+      subtitle: `${typeName}${c.archived ? " · arquivada" : ""}`,
+      actions: [
+        { label: "Editar", icon: "create-outline", onPress: () => edit(c) },
+        {
+          label: c.archived ? "Reativar" : "Arquivar",
+          icon: c.archived ? "arrow-undo-outline" : "archive-outline",
+          onPress: () => toggleArchive(c),
+        },
+        {
+          label: "Excluir",
+          icon: "trash-outline",
+          danger: true,
+          onPress: () => remove(c),
+        },
+      ],
+    });
+  }
+
   return (
     <Screen>
       <Card>
@@ -120,12 +145,12 @@ export default function Categorias() {
               <Muted>Nenhum tipo ativo. Cadastre um tipo primeiro.</Muted>
             ) : (
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                {activeTypes.map((t) => (
+                {activeTypes.map((x) => (
                   <Chip
-                    key={t.id}
-                    label={t.name}
-                    selected={typeId === t.id}
-                    onPress={() => setTypeId(t.id)}
+                    key={x.id}
+                    label={x.name}
+                    selected={typeId === x.id}
+                    onPress={() => setTypeId(x.id)}
                   />
                 ))}
               </View>
@@ -154,38 +179,23 @@ export default function Categorias() {
               <Muted>Nenhuma categoria neste tipo.</Muted>
             ) : null}
             {list.map((c) => (
-              <View key={c.id} style={{ gap: 8 }}>
-                <Muted>
+              <TapRow key={c.id} onPress={() => openSheet(c, tp.name)}>
+                <Text
+                  style={{
+                    color: c.archived ? t.textMuted : t.text,
+                    fontWeight: "600",
+                  }}
+                >
                   {c.name}
                   {c.archived ? " (arquivada)" : ""}
-                </Muted>
-                <View
-                  style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}
-                >
-                  <Btn
-                    small
-                    variant="outline"
-                    label="Editar"
-                    onPress={() => edit(c)}
-                  />
-                  <Btn
-                    small
-                    variant="outline"
-                    label={c.archived ? "Reativar" : "Arquivar"}
-                    onPress={() => toggleArchive(c)}
-                  />
-                  <Btn
-                    small
-                    variant="danger"
-                    label="Excluir"
-                    onPress={() => remove(c)}
-                  />
-                </View>
-              </View>
+                </Text>
+              </TapRow>
             ))}
           </Card>
         );
       })}
+
+      <ActionSheet sheet={sheet} onClose={() => setSheet(null)} />
     </Screen>
   );
 }

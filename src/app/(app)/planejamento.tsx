@@ -1,3 +1,4 @@
+import { ActionSheet, SheetState, TapRow } from "@/components/actions";
 import { MonthNav } from "@/components/month-nav";
 import {
   Btn,
@@ -93,6 +94,7 @@ export default function Planejamento() {
   const [freeDeposits, setFreeDeposits] = useState<FreeDeposit[]>([]);
   const [reserves, setReserves] = useState<Reserve[]>([]);
   const [error, setError] = useState("");
+  const [sheet, setSheet] = useState<SheetState>(null);
 
   // mode: null (fechado) | "new" | id do previsto em edição
   const [mode, setMode] = useState<string | null>(null);
@@ -549,67 +551,197 @@ export default function Planejamento() {
       )}
       {mode === null ? <ErrorText message={error} /> : null}
 
-      {items.length === 0 ? <Muted>Nenhum previsto neste mês.</Muted> : null}
-
-      {items.map((i) => {
-        if (mode === i.planned_entry_id)
-          return <View key={i.planned_entry_id}>{formCard}</View>;
-        const st = statusOf(
-          i.planned_cents,
-          i.realized_cents,
-          i.transactions_count,
-        );
-        const diff = i.realized_cents - i.planned_cents;
-        return (
-          <Card key={i.planned_entry_id}>
-            <View
-              style={{
-                flexDirection: "row",
-                justifyContent: "space-between",
-                gap: 12,
-              }}
+      <Card>
+        <Title>Previstos do mês</Title>
+        <Muted>Toque num item para ver as opções.</Muted>
+        {items.length === 0 ? <Muted>Nenhum previsto neste mês.</Muted> : null}
+        {items.map((i) => {
+          if (mode === i.planned_entry_id)
+            return <View key={i.planned_entry_id}>{formCard}</View>;
+          const st = statusOf(
+            i.planned_cents,
+            i.realized_cents,
+            i.transactions_count,
+          );
+          const diff = i.realized_cents - i.planned_cents;
+          const sub = `${formatDateBR(i.planned_date).slice(0, 5)} · ${typeMap.get(i.type_id)?.name}${
+            i.category_id ? ` · ${catMap.get(i.category_id)?.name}` : ""
+          }${i.account_id ? ` · ${accMap.get(i.account_id)?.name}` : ""}`;
+          return (
+            <TapRow
+              key={i.planned_entry_id}
+              onPress={() =>
+                setSheet({
+                  title: i.description,
+                  subtitle: `${sub} · ${st.text}`,
+                  amount: `Previsto ${formatCents(i.planned_cents)}`,
+                  actions: [
+                    {
+                      label: "Corrigir",
+                      icon: "create-outline",
+                      onPress: () => edit(i),
+                    },
+                    {
+                      label: "Excluir",
+                      icon: "trash-outline",
+                      danger: true,
+                      onPress: () => remove(i),
+                    },
+                  ],
+                })
+              }
             >
-              <View style={{ flex: 1, gap: 2 }}>
-                <Text
-                  style={{ color: t.text, fontWeight: "700", fontSize: 16 }}
-                >
-                  {i.description}
+              <View
+                style={{
+                  flexDirection: "row",
+                  justifyContent: "space-between",
+                  gap: 12,
+                }}
+              >
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text
+                    style={{ color: t.text, fontWeight: "700", fontSize: 16 }}
+                  >
+                    {i.description}
+                  </Text>
+                  <Muted>{sub}</Muted>
+                </View>
+                <Text style={{ color: st.color, fontWeight: "700" }}>
+                  {st.text}
                 </Text>
-                <Muted>
-                  {formatDateBR(i.planned_date).slice(0, 5)} ·{" "}
-                  {typeMap.get(i.type_id)?.name}
-                  {i.category_id ? ` · ${catMap.get(i.category_id)?.name}` : ""}
-                  {i.account_id ? ` · ${accMap.get(i.account_id)?.name}` : ""}
-                </Muted>
               </View>
-              <Text style={{ color: st.color, fontWeight: "700" }}>
-                {st.text}
-              </Text>
-            </View>
-            <Muted>
-              Previsto {formatCents(i.planned_cents)} · Realizado{" "}
-              {formatCents(i.realized_cents)}
-              {i.transactions_count > 0
-                ? ` · Diferença ${diff > 0 ? "+" : diff < 0 ? "−" : ""}${formatCents(Math.abs(diff))}`
-                : ""}
-            </Muted>
-            <View style={wrap}>
-              <Btn
-                small
-                variant="outline"
-                label="Corrigir"
-                onPress={() => edit(i)}
-              />
-              <Btn
-                small
-                variant="danger"
-                label="Excluir"
-                onPress={() => remove(i)}
-              />
-            </View>
-          </Card>
-        );
-      })}
+              <Muted>
+                Previsto {formatCents(i.planned_cents)} · Realizado{" "}
+                {formatCents(i.realized_cents)}
+                {i.transactions_count > 0
+                  ? ` · Diferença ${diff > 0 ? "+" : diff < 0 ? "−" : ""}${formatCents(Math.abs(diff))}`
+                  : ""}
+              </Muted>
+            </TapRow>
+          );
+        })}
+      </Card>
+
+      {invoices.length > 0 ? (
+        <Card>
+          <Title>Faturas de cartão</Title>
+          {invoices.map((inv) => {
+            const st = invoiceStatus(inv);
+            const diff = inv.paid_cents - inv.total_cents;
+            const sub = `Fecha ${formatDateBR(inv.closing_date).slice(0, 5)} · vence ${formatDateBR(inv.due_date)}`;
+            return (
+              <TapRow
+                key={`${inv.card_id}-${inv.due_date}`}
+                onPress={() =>
+                  setSheet({
+                    title: `Fatura ${inv.card_name}`,
+                    subtitle: `${sub} · ${st.text}`,
+                    amount: formatCents(inv.total_cents),
+                    actions: [
+                      {
+                        label: "Abrir cartão",
+                        icon: "card-outline",
+                        onPress: () =>
+                          router.push(`/cartoes/${inv.card_id}` as Href),
+                      },
+                    ],
+                  })
+                }
+              >
+                <View
+                  style={{
+                    flexDirection: "row",
+                    justifyContent: "space-between",
+                    gap: 12,
+                  }}
+                >
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text
+                      style={{ color: t.text, fontWeight: "700", fontSize: 16 }}
+                    >
+                      Fatura {inv.card_name}
+                    </Text>
+                    <Muted>{sub}</Muted>
+                  </View>
+                  <Text style={{ color: st.color, fontWeight: "700" }}>
+                    {st.text}
+                  </Text>
+                </View>
+                <Muted>
+                  Previsto {formatCents(inv.total_cents)} · Pago{" "}
+                  {formatCents(inv.paid_cents)}
+                  {inv.paid_cents > 0
+                    ? ` · Diferença ${diff > 0 ? "+" : diff < 0 ? "−" : ""}${formatCents(Math.abs(diff))}`
+                    : ""}
+                </Muted>
+              </TapRow>
+            );
+          })}
+        </Card>
+      ) : null}
+
+      {deposits.length > 0 ? (
+        <Card>
+          <Title>Aportes em reservas</Title>
+          {deposits.map((d) => {
+            const st = statusOf(
+              d.planned_cents,
+              d.realized_cents,
+              d.movements_count,
+            );
+            const diff = d.realized_cents - d.planned_cents;
+            const sub = `${formatDateBR(d.planned_date).slice(0, 5)} · ${resMap.get(d.reserve_id) ?? "Reserva"}${
+              d.account_id ? ` · ${accMap.get(d.account_id)?.name ?? ""}` : ""
+            }`;
+            return (
+              <TapRow
+                key={d.planned_deposit_id}
+                onPress={() =>
+                  setSheet({
+                    title: d.description,
+                    subtitle: `${sub} · ${st.text}`,
+                    amount: `Previsto ${formatCents(d.planned_cents)}`,
+                    actions: [
+                      {
+                        label: "Abrir Reservas",
+                        icon: "trending-up-outline",
+                        onPress: () => router.push("/reservas" as Href),
+                      },
+                    ],
+                  })
+                }
+              >
+                <View
+                  style={{
+                    flexDirection: "row",
+                    justifyContent: "space-between",
+                    gap: 12,
+                  }}
+                >
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text
+                      style={{ color: t.text, fontWeight: "700", fontSize: 16 }}
+                    >
+                      {d.description}
+                    </Text>
+                    <Muted>{sub}</Muted>
+                  </View>
+                  <Text style={{ color: st.color, fontWeight: "700" }}>
+                    {st.text}
+                  </Text>
+                </View>
+                <Muted>
+                  Previsto {formatCents(d.planned_cents)} · Realizado{" "}
+                  {formatCents(d.realized_cents)}
+                  {d.movements_count > 0
+                    ? ` · Diferença ${diff > 0 ? "+" : diff < 0 ? "−" : ""}${formatCents(Math.abs(diff))}`
+                    : ""}
+                </Muted>
+              </TapRow>
+            );
+          })}
+        </Card>
+      ) : null}
 
       {invoices.length > 0 ? <Title>Faturas de cartão</Title> : null}
       {invoices.map((inv) => {
@@ -768,6 +900,8 @@ export default function Planejamento() {
           })}
         </Card>
       ) : null}
+
+      <ActionSheet sheet={sheet} onClose={() => setSheet(null)} />
     </Screen>
   );
 }

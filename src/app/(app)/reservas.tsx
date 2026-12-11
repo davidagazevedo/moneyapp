@@ -1,28 +1,30 @@
+import { ActionSheet, SheetState, TapRow } from "@/components/actions";
 import {
-    Btn,
-    Card,
-    Chip,
-    confirmAction,
-    ErrorText,
-    Field,
-    Muted,
-    Screen,
-    Title,
+  Btn,
+  Card,
+  Chip,
+  confirmAction,
+  ErrorText,
+  Field,
+  Muted,
+  Screen,
+  Title,
 } from "@/components/ui";
 import { useTheme } from "@/theme";
 import {
-    addMonthsKeepDay,
-    centsToInput,
-    formatCents,
-    formatDateBR,
-    friendlyError,
-    monthStartISO,
-    parseDateBR,
-    parseMoneyToCents,
-    todayISO,
+  addMonthsKeepDay,
+  centsToInput,
+  formatCents,
+  formatDateBR,
+  friendlyError,
+  monthStartISO,
+  parseDateBR,
+  parseMoneyToCents,
+  todayISO,
 } from "@/utils";
+import { Ionicons } from "@expo/vector-icons";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { supabase } from "../../../lib/supabase";
 
 type Kind = "reserve" | "investment";
@@ -82,6 +84,7 @@ export default function Reservas() {
   const [planned, setPlanned] = useState<Planned[]>([]);
   const [error, setError] = useState("");
   const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [sheet, setSheet] = useState<SheetState>(null);
 
   // formulário da reserva: null (fechado) | "new" | id em edição
   const [rMode, setRMode] = useState<string | null>(null);
@@ -581,12 +584,36 @@ export default function Reservas() {
         );
         return (
           <Card key={r.id}>
-            <View
-              style={{
-                flexDirection: "row",
-                justifyContent: "space-between",
-                gap: 12,
-              }}
+            <Pressable
+              accessibilityRole="button"
+              onPress={() =>
+                setSheet({
+                  title: r.name,
+                  subtitle: `${kindLabel(r.kind)}${r.archived ? " · arquivada" : ""}`,
+                  amount: formatCents(r.balance_cents),
+                  actions: [
+                    {
+                      label: "Editar",
+                      icon: "create-outline",
+                      onPress: () => editReserve(r),
+                    },
+                    {
+                      label: r.archived ? "Reativar" : "Arquivar",
+                      icon: r.archived
+                        ? "arrow-undo-outline"
+                        : "archive-outline",
+                      onPress: () => toggleArchive(r),
+                    },
+                    {
+                      label: "Excluir",
+                      icon: "trash-outline",
+                      danger: true,
+                      onPress: () => removeReserve(r),
+                    },
+                  ],
+                })
+              }
+              style={{ flexDirection: "row", alignItems: "center", gap: 12 }}
             >
               <View style={{ flex: 1, gap: 2 }}>
                 <Text
@@ -595,12 +622,19 @@ export default function Reservas() {
                   {r.name}
                   {r.archived ? " (arquivada)" : ""}
                 </Text>
-                <Muted>{kindLabel(r.kind)}</Muted>
+                <Muted>
+                  {kindLabel(r.kind)} · toque para editar, arquivar ou excluir
+                </Muted>
               </View>
               <Text style={{ color: t.text, fontWeight: "700", fontSize: 16 }}>
                 {formatCents(r.balance_cents)}
               </Text>
-            </View>
+              <Ionicons
+                name="ellipsis-horizontal"
+                size={18}
+                color={t.textMuted}
+              />
+            </Pressable>
 
             {r.goal_cents ? (
               <View style={{ gap: 6 }}>
@@ -667,24 +701,6 @@ export default function Reservas() {
                 label={isOpen ? "Ocultar histórico" : "Ver histórico"}
                 onPress={() => setOpen((o) => ({ ...o, [r.id]: !isOpen }))}
               />
-              <Btn
-                small
-                variant="outline"
-                label="Editar"
-                onPress={() => editReserve(r)}
-              />
-              <Btn
-                small
-                variant="outline"
-                label={r.archived ? "Reativar" : "Arquivar"}
-                onPress={() => toggleArchive(r)}
-              />
-              <Btn
-                small
-                variant="danger"
-                label="Excluir"
-                onPress={() => removeReserve(r)}
-              />
             </View>
 
             {isOpen ? (
@@ -703,29 +719,40 @@ export default function Reservas() {
                   <Muted>Nenhum aporte previsto.</Muted>
                 ) : null}
                 {rPlanned.map((p) => (
-                  <View
+                  <TapRow
                     key={p.planned_deposit_id}
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: 12,
-                    }}
+                    onPress={() =>
+                      setSheet({
+                        title: p.description,
+                        subtitle: formatDateBR(p.planned_date),
+                        amount: `${formatCents(p.realized_cents)} de ${formatCents(p.planned_cents)}`,
+                        actions: [
+                          {
+                            label: "Excluir previsto",
+                            icon: "trash-outline",
+                            danger: true,
+                            onPress: () => removePlanned(p),
+                          },
+                        ],
+                      })
+                    }
                   >
-                    <Text style={{ color: t.text, flex: 1 }}>
-                      {formatDateBR(p.planned_date)} · {p.description}
-                    </Text>
-                    <Text style={{ color: t.textMuted }}>
-                      {formatCents(p.realized_cents)} /{" "}
-                      {formatCents(p.planned_cents)}
-                    </Text>
-                    <Btn
-                      small
-                      variant="danger"
-                      label="Excluir"
-                      onPress={() => removePlanned(p)}
-                    />
-                  </View>
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        justifyContent: "space-between",
+                        gap: 12,
+                      }}
+                    >
+                      <Text style={{ color: t.text, flex: 1 }}>
+                        {formatDateBR(p.planned_date)} · {p.description}
+                      </Text>
+                      <Text style={{ color: t.textMuted }}>
+                        {formatCents(p.realized_cents)} /{" "}
+                        {formatCents(p.planned_cents)}
+                      </Text>
+                    </View>
+                  </TapRow>
                 ))}
 
                 <Text
@@ -735,46 +762,59 @@ export default function Reservas() {
                 </Text>
                 {rMoves.length === 0 ? <Muted>Nenhum movimento.</Muted> : null}
                 {rMoves.map((m) => (
-                  <View
+                  <TapRow
                     key={m.id}
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: 12,
-                    }}
+                    onPress={() =>
+                      setSheet({
+                        title: moveLabel[m.kind],
+                        subtitle: `${formatDateBR(m.date)}${m.account_id ? ` · ${accMap.get(m.account_id)?.name ?? ""}` : ""}`,
+                        amount: `${m.kind === "withdrawal" ? "−" : "+"} ${formatCents(m.amount_cents)}`,
+                        actions: [
+                          {
+                            label: "Excluir movimento",
+                            icon: "trash-outline",
+                            danger: true,
+                            onPress: () => removeMove(m),
+                          },
+                        ],
+                      })
+                    }
                   >
-                    <View style={{ flex: 1 }}>
-                      <Text style={{ color: t.text }}>
-                        {formatDateBR(m.date)} · {moveLabel[m.kind]}
-                        {m.account_id
-                          ? ` · ${accMap.get(m.account_id)?.name ?? ""}`
-                          : ""}
-                      </Text>
-                      {m.description ? <Muted>{m.description}</Muted> : null}
-                    </View>
-                    <Text
+                    <View
                       style={{
-                        color: m.kind === "withdrawal" ? t.error : t.success,
-                        fontWeight: "600",
+                        flexDirection: "row",
+                        justifyContent: "space-between",
+                        gap: 12,
                       }}
                     >
-                      {m.kind === "withdrawal" ? "−" : "+"}{" "}
-                      {formatCents(m.amount_cents)}
-                    </Text>
-                    <Btn
-                      small
-                      variant="danger"
-                      label="Excluir"
-                      onPress={() => removeMove(m)}
-                    />
-                  </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ color: t.text }}>
+                          {formatDateBR(m.date)} · {moveLabel[m.kind]}
+                          {m.account_id
+                            ? ` · ${accMap.get(m.account_id)?.name ?? ""}`
+                            : ""}
+                        </Text>
+                        {m.description ? <Muted>{m.description}</Muted> : null}
+                      </View>
+                      <Text
+                        style={{
+                          color: m.kind === "withdrawal" ? t.error : t.success,
+                          fontWeight: "600",
+                        }}
+                      >
+                        {m.kind === "withdrawal" ? "−" : "+"}{" "}
+                        {formatCents(m.amount_cents)}
+                      </Text>
+                    </View>
+                  </TapRow>
                 ))}
               </View>
             ) : null}
           </Card>
         );
       })}
+
+      <ActionSheet sheet={sheet} onClose={() => setSheet(null)} />
     </Screen>
   );
 }

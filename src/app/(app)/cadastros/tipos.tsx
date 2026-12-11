@@ -1,25 +1,29 @@
+import { ActionSheet, SheetState, TapRow } from "@/components/actions";
 import {
-    Btn,
-    Card,
-    Chip,
-    confirmAction,
-    ErrorText,
-    Field,
-    Muted,
-    Screen,
-    Title,
+  Btn,
+  Card,
+  Chip,
+  confirmAction,
+  ErrorText,
+  Field,
+  Muted,
+  Screen,
+  Title,
 } from "@/components/ui";
+import { useTheme } from "@/theme";
 import { friendlyError } from "@/utils";
 import { useCallback, useEffect, useState } from "react";
-import { View } from "react-native";
+import { Text, View } from "react-native";
 import { supabase } from "../../../../lib/supabase";
 
 type TType = { id: string; name: string; effect: 1 | -1; archived: boolean };
 const effectLabel = (e: 1 | -1) => (e === 1 ? "Soma (+)" : "Subtrai (−)");
 
 export default function Tipos() {
+  const t = useTheme();
   const [items, setItems] = useState<TType[]>([]);
   const [error, setError] = useState("");
+  const [sheet, setSheet] = useState<SheetState>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [effect, setEffect] = useState<1 | -1>(-1);
@@ -54,7 +58,7 @@ export default function Tipos() {
 
   async function save() {
     setError("");
-    if (!name.trim()) return setError("Informe o nome do tipo.");
+    if (!name.trim()) return setError("Informe o Tipo de Transação.");
     const payload = { name: name.trim(), effect };
     const { error } = editingId
       ? await supabase
@@ -77,7 +81,8 @@ export default function Tipos() {
   }
 
   async function remove(x: TType) {
-    if (!(await confirmAction(`Excluir o tipo "${x.name}"?`))) return;
+    if (!(await confirmAction(`Excluir o tipo de transação "${x.name}"?`)))
+      return;
     const { error } = await supabase
       .from("transaction_types")
       .delete()
@@ -86,10 +91,33 @@ export default function Tipos() {
     else load();
   }
 
+  function openSheet(x: TType) {
+    setSheet({
+      title: x.name,
+      subtitle: `${effectLabel(x.effect)}${x.archived ? " · arquivado" : ""}`,
+      actions: [
+        { label: "Editar", icon: "create-outline", onPress: () => edit(x) },
+        {
+          label: x.archived ? "Reativar" : "Arquivar",
+          icon: x.archived ? "arrow-undo-outline" : "archive-outline",
+          onPress: () => toggleArchive(x),
+        },
+        {
+          label: "Excluir",
+          icon: "trash-outline",
+          danger: true,
+          onPress: () => remove(x),
+        },
+      ],
+    });
+  }
+
   return (
     <Screen>
       <Card>
-        <Title>{editingId ? "Editar tipo" : "Novo tipo"}</Title>
+        <Title>
+          {editingId ? "Editar tipo de transação" : "Novo tipo de transação"}
+        </Title>
         <Field
           label="Nome"
           value={name}
@@ -111,7 +139,7 @@ export default function Tipos() {
         </View>
         <ErrorText message={error} />
         <Btn
-          label={editingId ? "Salvar alterações" : "Criar tipo"}
+          label={editingId ? "Salvar alterações" : "Criar tipo de transação"}
           onPress={save}
         />
         {editingId ? (
@@ -119,35 +147,27 @@ export default function Tipos() {
         ) : null}
       </Card>
 
-      {items.map((x) => (
-        <Card key={x.id}>
-          <Title>
-            {x.name}
-            {x.archived ? " (arquivado)" : ""}
-          </Title>
-          <Muted>{effectLabel(x.effect)}</Muted>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-            <Btn
-              small
-              variant="outline"
-              label="Editar"
-              onPress={() => edit(x)}
-            />
-            <Btn
-              small
-              variant="outline"
-              label={x.archived ? "Reativar" : "Arquivar"}
-              onPress={() => toggleArchive(x)}
-            />
-            <Btn
-              small
-              variant="danger"
-              label="Excluir"
-              onPress={() => remove(x)}
-            />
-          </View>
-        </Card>
-      ))}
+      <Card>
+        <Title>Tipos de transação cadastrados</Title>
+        <Muted>Toque num tipo de transação para ver as opções.</Muted>
+        {items.map((x) => (
+          <TapRow key={x.id} onPress={() => openSheet(x)}>
+            <Text
+              style={{
+                color: x.archived ? t.textMuted : t.text,
+                fontWeight: "700",
+                fontSize: 16,
+              }}
+            >
+              {x.name}
+              {x.archived ? " (arquivado)" : ""}
+            </Text>
+            <Muted>{effectLabel(x.effect)}</Muted>
+          </TapRow>
+        ))}
+      </Card>
+
+      <ActionSheet sheet={sheet} onClose={() => setSheet(null)} />
     </Screen>
   );
 }

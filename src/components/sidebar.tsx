@@ -26,7 +26,11 @@ const CADASTROS: Group = {
   children: [
     { label: "Contas", icon: "wallet-outline", href: "/cadastros/contas" },
     { label: "Cartões", icon: "card-outline", href: "/cadastros/cartoes" },
-    { label: "Tipos", icon: "swap-vertical-outline", href: "/cadastros/tipos" },
+    {
+      label: "Tipo de Transação",
+      icon: "swap-vertical-outline",
+      href: "/cadastros/tipos",
+    },
     {
       label: "Categorias",
       icon: "pricetag-outline",

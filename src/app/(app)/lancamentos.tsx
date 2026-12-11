@@ -1,3 +1,4 @@
+import { ActionSheet, SheetState, TapRow } from "@/components/actions";
 import { MonthNav } from "@/components/month-nav";
 import { Transferencias } from "@/components/transferencias";
 import {
@@ -72,6 +73,7 @@ export default function Lancamentos() {
   const [balances, setBalances] = useState<Balance[]>([]);
   const [options, setOptions] = useState<PlannedOpt[]>([]);
   const [error, setError] = useState("");
+  const [sheet, setSheet] = useState<SheetState>(null);
 
   // mode: null (fechado) | "new" | id do lançamento em edição
   const [mode, setMode] = useState<string | null>(null);
@@ -461,64 +463,86 @@ export default function Lancamentos() {
 
       {txs.length === 0 ? <Muted>Nenhum lançamento neste mês.</Muted> : null}
 
-      {txs.map((x) => {
-        if (mode === x.id) return <View key={x.id}>{formCard}</View>;
-        const tp = typeMap.get(x.type_id);
-        const sign = tp?.effect === -1 ? "−" : "+";
-        const color = tp?.effect === -1 ? t.error : t.success;
-        const isCardPayment = x.card_id !== null;
-        return (
-          <Card key={x.id}>
-            <View
-              style={{
-                flexDirection: "row",
-                justifyContent: "space-between",
-                gap: 12,
-              }}
+      <Card>
+        <Title>Lançamentos do mês</Title>
+        <Muted>Toque num lançamento para ver as opções.</Muted>
+        {txs.length === 0 ? <Muted>Nenhum lançamento neste mês.</Muted> : null}
+        {txs.map((x) => {
+          if (mode === x.id) return <View key={x.id}>{formCard}</View>;
+          const tp = typeMap.get(x.type_id);
+          const sign = tp?.effect === -1 ? "−" : "+";
+          const color = tp?.effect === -1 ? t.error : t.success;
+          const isCardPayment = x.card_id !== null;
+          const title =
+            x.description ||
+            catMap.get(x.category_id ?? "")?.name ||
+            tp?.name ||
+            "Lançamento";
+          const sub = `${formatDateBR(x.date)} · ${accMap.get(x.account_id)?.name} · ${tp?.name}${
+            x.category_id ? ` · ${catMap.get(x.category_id)?.name}` : ""
+          }`;
+          return (
+            <TapRow
+              key={x.id}
+              onPress={() =>
+                setSheet({
+                  title,
+                  subtitle: sub,
+                  amount: `${sign} ${formatCents(x.amount_cents)}`,
+                  actions: isCardPayment
+                    ? [
+                        {
+                          label: "Abrir cartão",
+                          icon: "card-outline",
+                          onPress: () =>
+                            router.push(`/cartoes/${x.card_id}` as Href),
+                        },
+                      ]
+                    : [
+                        {
+                          label: "Editar",
+                          icon: "create-outline",
+                          onPress: () => edit(x),
+                        },
+                        {
+                          label: "Excluir",
+                          icon: "trash-outline",
+                          danger: true,
+                          onPress: () => remove(x),
+                        },
+                      ],
+                })
+              }
             >
-              <View style={{ flex: 1, gap: 2 }}>
-                <Text
-                  style={{ color: t.text, fontWeight: "700", fontSize: 16 }}
-                >
-                  {x.description ||
-                    catMap.get(x.category_id ?? "")?.name ||
-                    tp?.name}
+              <View
+                style={{
+                  flexDirection: "row",
+                  justifyContent: "space-between",
+                  gap: 12,
+                }}
+              >
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text
+                    style={{ color: t.text, fontWeight: "700", fontSize: 16 }}
+                  >
+                    {title}
+                  </Text>
+                  <Muted>{sub}</Muted>
+                  {isCardPayment ? <Muted>Pagamento de fatura</Muted> : null}
+                  {x.planned_entry_id ? (
+                    <Muted>Vinculado a um previsto</Muted>
+                  ) : null}
+                </View>
+                <Text style={{ color, fontWeight: "700", fontSize: 16 }}>
+                  {sign} {formatCents(x.amount_cents)}
                 </Text>
-                <Muted>
-                  {formatDateBR(x.date)} · {accMap.get(x.account_id)?.name} ·{" "}
-                  {tp?.name}
-                  {x.category_id ? ` · ${catMap.get(x.category_id)?.name}` : ""}
-                </Muted>
-                {isCardPayment ? (
-                  <Muted>Pagamento de fatura (edite na tela do cartão)</Muted>
-                ) : null}
-                {x.planned_entry_id ? (
-                  <Muted>Vinculado a um previsto</Muted>
-                ) : null}
               </View>
-              <Text style={{ color, fontWeight: "700", fontSize: 16 }}>
-                {sign} {formatCents(x.amount_cents)}
-              </Text>
-            </View>
-            <View style={wrap}>
-              {!isCardPayment ? (
-                <Btn
-                  small
-                  variant="outline"
-                  label="Editar"
-                  onPress={() => edit(x)}
-                />
-              ) : null}
-              <Btn
-                small
-                variant="danger"
-                label="Excluir"
-                onPress={() => remove(x)}
-              />
-            </View>
-          </Card>
-        );
-      })}
+            </TapRow>
+          );
+        })}
+      </Card>
+
+      <ActionSheet sheet={sheet} onClose={() => setSheet(null)} />
     </Screen>
   );
 }

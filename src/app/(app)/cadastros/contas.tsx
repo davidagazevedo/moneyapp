@@ -1,22 +1,25 @@
+import { ActionSheet, SheetState, TapRow } from "@/components/actions";
 import {
-    Btn,
-    Card,
-    Chip,
-    confirmAction,
-    ErrorText,
-    Field,
-    Muted,
-    Screen,
-    Title,
+  Btn,
+  Card,
+  Chip,
+  confirmAction,
+  ErrorText,
+  Field,
+  Muted,
+  Screen,
+  Title,
 } from "@/components/ui";
+import { useTheme } from "@/theme";
 import {
-    centsToInput,
-    formatCents,
-    friendlyError,
-    parseMoneyToCents,
+  centsToInput,
+  formatCents,
+  friendlyError,
+  parseMoneyToCents,
 } from "@/utils";
+import { Href, useRouter } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
-import { View } from "react-native";
+import { Text, View } from "react-native";
 import { supabase } from "../../../../lib/supabase";
 
 type AccountType = "wallet" | "checking" | "savings" | "investment";
@@ -38,8 +41,11 @@ const typeLabel = (v: AccountType) =>
   TYPES.find((x) => x.value === v)?.label ?? v;
 
 export default function Contas() {
+  const t = useTheme();
+  const router = useRouter();
   const [items, setItems] = useState<Account[]>([]);
   const [error, setError] = useState("");
+  const [sheet, setSheet] = useState<SheetState>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [type, setType] = useState<AccountType>("checking");
@@ -106,6 +112,37 @@ export default function Contas() {
     else load();
   }
 
+  function openSheet(a: Account) {
+    setSheet({
+      title: a.name,
+      subtitle: `${typeLabel(a.type)}${a.archived ? " · arquivada" : ""}`,
+      amount: `Saldo inicial ${formatCents(a.initial_balance_cents)}`,
+      actions: [
+        ...(a.archived
+          ? []
+          : [
+              {
+                label: "Abrir movimentos",
+                icon: "list-outline" as const,
+                onPress: () => router.push(`/contas/${a.id}` as Href),
+              },
+            ]),
+        { label: "Editar", icon: "create-outline", onPress: () => edit(a) },
+        {
+          label: a.archived ? "Reativar" : "Arquivar",
+          icon: a.archived ? "arrow-undo-outline" : "archive-outline",
+          onPress: () => toggleArchive(a),
+        },
+        {
+          label: "Excluir",
+          icon: "trash-outline",
+          danger: true,
+          onPress: () => remove(a),
+        },
+      ],
+    });
+  }
+
   return (
     <Screen>
       <Card>
@@ -143,42 +180,33 @@ export default function Contas() {
         ) : null}
       </Card>
 
-      {items.length === 0 ? (
-        <Muted>Nenhuma conta cadastrada ainda.</Muted>
-      ) : null}
+      <Card>
+        <Title>Contas cadastradas</Title>
+        <Muted>Toque numa conta para ver as opções.</Muted>
+        {items.length === 0 ? (
+          <Muted>Nenhuma conta cadastrada ainda.</Muted>
+        ) : null}
+        {items.map((a) => (
+          <TapRow key={a.id} onPress={() => openSheet(a)}>
+            <Text
+              style={{
+                color: a.archived ? t.textMuted : t.text,
+                fontWeight: "700",
+                fontSize: 16,
+              }}
+            >
+              {a.name}
+              {a.archived ? " (arquivada)" : ""}
+            </Text>
+            <Muted>
+              {typeLabel(a.type)} · saldo inicial{" "}
+              {formatCents(a.initial_balance_cents)}
+            </Muted>
+          </TapRow>
+        ))}
+      </Card>
 
-      {items.map((a) => (
-        <Card key={a.id}>
-          <Title>
-            {a.name}
-            {a.archived ? " (arquivada)" : ""}
-          </Title>
-          <Muted>
-            {typeLabel(a.type)} · saldo inicial{" "}
-            {formatCents(a.initial_balance_cents)}
-          </Muted>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-            <Btn
-              small
-              variant="outline"
-              label="Editar"
-              onPress={() => edit(a)}
-            />
-            <Btn
-              small
-              variant="outline"
-              label={a.archived ? "Reativar" : "Arquivar"}
-              onPress={() => toggleArchive(a)}
-            />
-            <Btn
-              small
-              variant="danger"
-              label="Excluir"
-              onPress={() => remove(a)}
-            />
-          </View>
-        </Card>
-      ))}
+      <ActionSheet sheet={sheet} onClose={() => setSheet(null)} />
     </Screen>
   );
 }

@@ -1,22 +1,25 @@
+import { ActionSheet, SheetState, TapRow } from "@/components/actions";
 import {
-    Btn,
-    Card,
-    Chip,
-    confirmAction,
-    ErrorText,
-    Field,
-    Muted,
-    Screen,
-    Title,
+  Btn,
+  Card,
+  Chip,
+  confirmAction,
+  ErrorText,
+  Field,
+  Muted,
+  Screen,
+  Title,
 } from "@/components/ui";
+import { useTheme } from "@/theme";
 import {
-    centsToInput,
-    formatCents,
-    friendlyError,
-    parseMoneyToCents,
+  centsToInput,
+  formatCents,
+  friendlyError,
+  parseMoneyToCents,
 } from "@/utils";
+import { Href, useRouter } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
-import { View } from "react-native";
+import { Text, View } from "react-native";
 import { supabase } from "../../../../lib/supabase";
 
 type CardRow = {
@@ -31,9 +34,12 @@ type CardRow = {
 type Account = { id: string; name: string; archived: boolean };
 
 export default function Cartoes() {
+  const t = useTheme();
+  const router = useRouter();
   const [items, setItems] = useState<CardRow[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [error, setError] = useState("");
+  const [sheet, setSheet] = useState<SheetState>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [closingDay, setClosingDay] = useState("");
@@ -134,6 +140,42 @@ export default function Cartoes() {
   const accName = (id: string | null) =>
     accounts.find((a) => a.id === id)?.name;
 
+  function detail(c: CardRow) {
+    return `Fecha dia ${c.closing_day} · vence dia ${c.due_day}${
+      c.limit_cents !== null ? ` · limite ${formatCents(c.limit_cents)}` : ""
+    }${c.pay_account_id ? ` · paga pela conta ${accName(c.pay_account_id) ?? ""}` : ""}`;
+  }
+
+  function openSheet(c: CardRow) {
+    setSheet({
+      title: c.name,
+      subtitle: `${detail(c)}${c.archived ? " · arquivado" : ""}`,
+      actions: [
+        ...(c.archived
+          ? []
+          : [
+              {
+                label: "Abrir faturas",
+                icon: "card-outline" as const,
+                onPress: () => router.push(`/cartoes/${c.id}` as Href),
+              },
+            ]),
+        { label: "Editar", icon: "create-outline", onPress: () => edit(c) },
+        {
+          label: c.archived ? "Reativar" : "Arquivar",
+          icon: c.archived ? "arrow-undo-outline" : "archive-outline",
+          onPress: () => toggleArchive(c),
+        },
+        {
+          label: "Excluir",
+          icon: "trash-outline",
+          danger: true,
+          onPress: () => remove(c),
+        },
+      ],
+    });
+  }
+
   return (
     <Screen>
       <Card>
@@ -199,47 +241,30 @@ export default function Cartoes() {
         ) : null}
       </Card>
 
-      {items.length === 0 ? (
-        <Muted>Nenhum cartão cadastrado ainda.</Muted>
-      ) : null}
+      <Card>
+        <Title>Cartões cadastrados</Title>
+        <Muted>Toque num cartão para ver as opções.</Muted>
+        {items.length === 0 ? (
+          <Muted>Nenhum cartão cadastrado ainda.</Muted>
+        ) : null}
+        {items.map((c) => (
+          <TapRow key={c.id} onPress={() => openSheet(c)}>
+            <Text
+              style={{
+                color: c.archived ? t.textMuted : t.text,
+                fontWeight: "700",
+                fontSize: 16,
+              }}
+            >
+              {c.name}
+              {c.archived ? " (arquivado)" : ""}
+            </Text>
+            <Muted>{detail(c)}</Muted>
+          </TapRow>
+        ))}
+      </Card>
 
-      {items.map((c) => (
-        <Card key={c.id}>
-          <Title>
-            {c.name}
-            {c.archived ? " (arquivado)" : ""}
-          </Title>
-          <Muted>
-            Fecha dia {c.closing_day} · vence dia {c.due_day}
-            {c.limit_cents !== null
-              ? ` · limite ${formatCents(c.limit_cents)}`
-              : ""}
-            {c.pay_account_id
-              ? ` · paga pela conta ${accName(c.pay_account_id) ?? ""}`
-              : ""}
-          </Muted>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-            <Btn
-              small
-              variant="outline"
-              label="Editar"
-              onPress={() => edit(c)}
-            />
-            <Btn
-              small
-              variant="outline"
-              label={c.archived ? "Reativar" : "Arquivar"}
-              onPress={() => toggleArchive(c)}
-            />
-            <Btn
-              small
-              variant="danger"
-              label="Excluir"
-              onPress={() => remove(c)}
-            />
-          </View>
-        </Card>
-      ))}
+      <ActionSheet sheet={sheet} onClose={() => setSheet(null)} />
     </Screen>
   );
 }
