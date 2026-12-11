@@ -1,3 +1,4 @@
+import { ActionSheet, SheetState, TapRow } from "@/components/actions";
 import { MonthNav } from "@/components/month-nav";
 import { Transferencias } from "@/components/transferencias";
 import {
@@ -25,7 +26,7 @@ import {
   parseMoneyToCents,
   todayISO,
 } from "@/utils";
-import { useLocalSearchParams } from "expo-router";
+import { Href, useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import { Text, View } from "react-native";
 import { supabase } from "../../../../lib/supabase";
@@ -83,7 +84,9 @@ type PlannedOpt = {
 };
 type Entry = {
   key: string;
+  kind: "tx" | "card" | "reserve" | "transfer";
   txId?: string;
+  cardId?: string;
   date: string;
   created: string;
   label: string;
@@ -131,6 +134,7 @@ function Line({
 
 export default function ContaBancaria() {
   const t = useTheme();
+  const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const [month, setMonth] = useState(monthStartISO(todayISO()));
   const [filter, setFilter] = useState<Filter>("all");
@@ -146,6 +150,7 @@ export default function ContaBancaria() {
   const [accounts, setAccounts] = useState<{ id: string; name: string }[]>([]);
   const [options, setOptions] = useState<PlannedOpt[]>([]);
   const [error, setError] = useState("");
+  const [sheet, setSheet] = useState<SheetState>(null);
 
   // mode: null (fechado) | "new" | id do lançamento em edição
   const [mode, setMode] = useState<string | null>(null);
@@ -162,6 +167,7 @@ export default function ContaBancaria() {
     setLoaded(false);
     setFilter("all");
     setMode(null);
+    setSheet(null);
     setError("");
   }, [id]);
 
@@ -283,7 +289,9 @@ export default function ContaBancaria() {
       const tp = typeMap.get(x.type_id);
       entries.push({
         key: `t-${x.id}`,
+        kind: x.card_id ? "card" : "tx",
         txId: x.card_id ? undefined : x.id,
+        cardId: x.card_id ?? undefined,
         date: x.date,
         created: x.created_at,
         label:
@@ -292,7 +300,7 @@ export default function ContaBancaria() {
           tp?.name ||
           "Lançamento",
         sub: x.card_id
-          ? "Pagamento de fatura (edite na tela do cartão)"
+          ? "Pagamento de fatura"
           : `${tp?.name ?? ""}${x.category_id ? ` · ${catMap.get(x.category_id) ?? ""}` : ""}`,
         sign: tp?.effect === -1 ? -1 : 1,
         cents: x.amount_cents,
@@ -301,10 +309,11 @@ export default function ContaBancaria() {
     for (const m of mvs) {
       entries.push({
         key: `m-${m.id}`,
+        kind: "reserve",
         date: m.date,
         created: m.created_at,
         label: `${m.kind === "deposit" ? "Aporte" : "Resgate"} · ${resMap.get(m.reserve_id) ?? "Reserva"}`,
-        sub: m.description || "Reserva (edite em Reservas)",
+        sub: m.description || "Reserva (não é despesa)",
         sign: m.kind === "deposit" ? -1 : 1,
         cents: m.amount_cents,
       });
@@ -315,13 +324,13 @@ export default function ContaBancaria() {
         accMap.get(out ? x.to_account_id : x.from_account_id) ?? "outra conta";
       entries.push({
         key: `r-${x.id}`,
+        kind: "transfer",
         date: x.date,
         created: x.created_at,
         label: out
           ? `Transferência para ${other}`
           : `Transferência de ${other}`,
-        sub:
-          x.description || "Transferência entre contas (edite no bloco abaixo)",
+        sub: x.description || "Transferência (edite no bloco abaixo)",
         sign: out ? -1 : 1,
         cents: x.amount_cents,
       });
@@ -347,6 +356,57 @@ export default function ContaBancaria() {
   const shown = list.filter((e) =>
     filter === "all" ? true : filter === "in" ? e.sign === 1 : e.sign === -1,
   );
+
+  // ---------- painel de ações ----------
+  function openSheet(e: Entry) {
+    const base = {
+      title: e.label,
+      subtitle: `${formatDateBR(e.date)} · ${e.sub}`,
+      amount: `${e.sign === 1 ? "+" : "−"} ${formatCents(e.cents)}`,
+    };
+    if (e.txId) {
+      const txId = e.txId;
+      setSheet({
+        ...base,
+        actions: [
+          {
+            label: "Editar",
+            icon: "create-outline",
+            onPress: () => edit(txId),
+          },
+          {
+            label: "Excluir",
+            icon: "trash-outline",
+            danger: true,
+            onPress: () => remove(txId),
+          },
+        ],
+      });
+    } else if (e.cardId) {
+      const cardId = e.cardId;
+      setSheet({
+        ...base,
+        actions: [
+          {
+            label: "Abrir cartão",
+            icon: "card-outline",
+            onPress: () => router.push(`/cartoes/${cardId}` as Href),
+          },
+        ],
+      });
+    } else if (e.kind === "reserve") {
+      setSheet({
+        ...base,
+        actions: [
+          {
+            label: "Abrir Reservas",
+            icon: "trending-up-outline",
+            onPress: () => router.push("/reservas" as Href),
+          },
+        ],
+      });
+    }
+  }
 
   // ---------- formulário de lançamento ----------
   function resetForm() {
@@ -628,22 +688,15 @@ export default function ContaBancaria() {
 
       <Card>
         <Title>Movimentos do mês</Title>
+        <Muted>Toque num movimento para ver as opções.</Muted>
         {shown.length === 0 ? (
           <Muted>Nenhum movimento neste filtro.</Muted>
         ) : null}
         {shown.map((e) => {
           if (e.txId && mode === e.txId)
             return <View key={e.key}>{formCard}</View>;
-          return (
-            <View
-              key={e.key}
-              style={{
-                gap: 6,
-                borderTopWidth: 1,
-                borderTopColor: t.border,
-                paddingTop: 8,
-              }}
-            >
+          const content = (
+            <>
               <View
                 style={{
                   flexDirection: "row",
@@ -669,22 +722,24 @@ export default function ContaBancaria() {
               {filter === "all" ? (
                 <Muted>Saldo após o movimento: {formatCents(e.balance)}</Muted>
               ) : null}
-              {e.txId ? (
-                <View style={wrap}>
-                  <Btn
-                    small
-                    variant="outline"
-                    label="Editar"
-                    onPress={() => edit(e.txId!)}
-                  />
-                  <Btn
-                    small
-                    variant="danger"
-                    label="Excluir"
-                    onPress={() => remove(e.txId!)}
-                  />
-                </View>
-              ) : null}
+            </>
+          );
+          const tappable = !!e.txId || !!e.cardId || e.kind === "reserve";
+          return tappable ? (
+            <TapRow key={e.key} onPress={() => openSheet(e)}>
+              {content}
+            </TapRow>
+          ) : (
+            <View
+              key={e.key}
+              style={{
+                gap: 2,
+                borderTopWidth: 1,
+                borderTopColor: t.border,
+                paddingVertical: 10,
+              }}
+            >
+              {content}
             </View>
           );
         })}
@@ -697,6 +752,8 @@ export default function ContaBancaria() {
       </Card>
 
       <Transferencias month={month} accountId={id} onChanged={reload} />
+
+      <ActionSheet sheet={sheet} onClose={() => setSheet(null)} />
     </Screen>
   );
 }

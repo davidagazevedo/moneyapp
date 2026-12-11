@@ -1,26 +1,27 @@
+import { ActionSheet, SheetState, TapRow } from "@/components/actions";
 import {
-    Btn,
-    Card,
-    Chip,
-    confirmAction,
-    ErrorText,
-    Field,
-    Muted,
-    Screen,
-    Title,
+  Btn,
+  Card,
+  Chip,
+  confirmAction,
+  ErrorText,
+  Field,
+  Muted,
+  Screen,
+  Title,
 } from "@/components/ui";
 import { useTheme } from "@/theme";
 import {
-    addMonths,
-    centsToInput,
-    formatCents,
-    formatDateBR,
-    friendlyError,
-    monthLabel,
-    monthStartISO,
-    parseDateBR,
-    parseMoneyToCents,
-    todayISO,
+  addMonths,
+  centsToInput,
+  formatCents,
+  formatDateBR,
+  friendlyError,
+  monthLabel,
+  monthStartISO,
+  parseDateBR,
+  parseMoneyToCents,
+  todayISO,
 } from "@/utils";
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams } from "expo-router";
@@ -105,6 +106,7 @@ export default function CartaoDetalhe() {
   const [error, setError] = useState("");
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [panel, setPanel] = useState<Panel>(null);
+  const [sheet, setSheet] = useState<SheetState>(null);
 
   // formulário de compra
   const [pDesc, setPDesc] = useState("");
@@ -657,6 +659,7 @@ export default function CartaoDetalhe() {
         const remaining = inv.total_cents - inv.paid_cents;
         const rows = inst.filter((i) => i.due_month === inv.due_month);
         const pays = payments.filter((p) => p.invoice_month === inv.due_month);
+
         return (
           <Card key={inv.due_month}>
             <Pressable
@@ -703,15 +706,30 @@ export default function CartaoDetalhe() {
                   const key = `${r.purchase_id}-${r.number}`;
                   if (panel?.kind === "purchase" && panel.anchor === key)
                     return <View key={key}>{purchaseForm}</View>;
+
                   return (
-                    <View
+                    <TapRow
                       key={key}
-                      style={{
-                        gap: 6,
-                        borderTopWidth: 1,
-                        borderTopColor: t.border,
-                        paddingTop: 10,
-                      }}
+                      onPress={() =>
+                        setSheet({
+                          title: r.description,
+                          subtitle: `${formatDateBR(r.purchase_date)} · parcela ${r.number}/${r.installments}`,
+                          amount: formatCents(r.amount_cents),
+                          actions: [
+                            {
+                              label: "Editar compra",
+                              icon: "create-outline",
+                              onPress: () => editPurchase(r.purchase_id, key),
+                            },
+                            {
+                              label: "Excluir compra",
+                              icon: "trash-outline",
+                              danger: true,
+                              onPress: () => removePurchase(r.purchase_id),
+                            },
+                          ],
+                        })
+                      }
                     >
                       <View
                         style={{
@@ -736,21 +754,7 @@ export default function CartaoDetalhe() {
                           {formatCents(r.amount_cents)}
                         </Text>
                       </View>
-                      <View style={wrap}>
-                        <Btn
-                          small
-                          variant="outline"
-                          label="Editar compra"
-                          onPress={() => editPurchase(r.purchase_id, key)}
-                        />
-                        <Btn
-                          small
-                          variant="danger"
-                          label="Excluir compra"
-                          onPress={() => removePurchase(r.purchase_id)}
-                        />
-                      </View>
-                    </View>
+                    </TapRow>
                   );
                 })}
 
@@ -767,29 +771,40 @@ export default function CartaoDetalhe() {
                       Pagamentos
                     </Text>
                     {pays.map((p) => (
-                      <View
+                      <TapRow
                         key={p.id}
-                        style={{
-                          flexDirection: "row",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          gap: 12,
-                        }}
+                        onPress={() =>
+                          setSheet({
+                            title: "Pagamento de fatura",
+                            subtitle: `${formatDateBR(p.date)} · ${accMap.get(p.account_id)?.name ?? ""}`,
+                            amount: formatCents(p.amount_cents),
+                            actions: [
+                              {
+                                label: "Excluir pagamento",
+                                icon: "trash-outline",
+                                danger: true,
+                                onPress: () => removePayment(p),
+                              },
+                            ],
+                          })
+                        }
                       >
-                        <Text style={{ color: t.text, flex: 1 }}>
-                          {formatDateBR(p.date)} ·{" "}
-                          {accMap.get(p.account_id)?.name}
-                        </Text>
-                        <Text style={{ color: t.success, fontWeight: "600" }}>
-                          {formatCents(p.amount_cents)}
-                        </Text>
-                        <Btn
-                          small
-                          variant="danger"
-                          label="Excluir"
-                          onPress={() => removePayment(p)}
-                        />
-                      </View>
+                        <View
+                          style={{
+                            flexDirection: "row",
+                            justifyContent: "space-between",
+                            gap: 12,
+                          }}
+                        >
+                          <Text style={{ color: t.text, flex: 1 }}>
+                            {formatDateBR(p.date)} ·{" "}
+                            {accMap.get(p.account_id)?.name}
+                          </Text>
+                          <Text style={{ color: t.success, fontWeight: "600" }}>
+                            {formatCents(p.amount_cents)}
+                          </Text>
+                        </View>
+                      </TapRow>
                     ))}
                   </View>
                 ) : null}
@@ -807,6 +822,7 @@ export default function CartaoDetalhe() {
           </Card>
         );
       })}
+      <ActionSheet sheet={sheet} onClose={() => setSheet(null)} />
     </Screen>
   );
 }
