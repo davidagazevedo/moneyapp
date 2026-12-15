@@ -54,6 +54,8 @@ type Inst = {
   installments: number;
   amount_cents: number;
   due_month: string;
+  person_id: string | null;
+  person_amount_cents: number;
 };
 type Purchase = {
   id: string;
@@ -64,6 +66,8 @@ type Purchase = {
   total_cents: number;
   installments: number;
   first_due_month: string;
+  person_id: string | null;
+  person_cents: number | null;
 };
 type Payment = {
   id: string;
@@ -72,6 +76,14 @@ type Payment = {
   date: string;
   invoice_month: string;
 };
+type PersonInv = {
+  due_month: string;
+  person_id: string;
+  person_name: string;
+  owed_cents: number;
+  received_cents: number;
+};
+type Person = { id: string; name: string; archived: boolean };
 type Account = { id: string; name: string; archived: boolean };
 type TType = { id: string; name: string; effect: 1 | -1; archived: boolean };
 type Cat = { id: string; name: string; type_id: string; archived: boolean };
@@ -100,11 +112,14 @@ export default function CartaoDetalhe() {
   const [inst, setInst] = useState<Inst[]>([]);
   const [purchases, setPurchases] = useState<Purchase[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
+  const [personInvs, setPersonInvs] = useState<PersonInv[]>([]);
+  const [people, setPeople] = useState<Person[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [types, setTypes] = useState<TType[]>([]);
   const [cats, setCats] = useState<Cat[]>([]);
   const [error, setError] = useState("");
   const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [openPerson, setOpenPerson] = useState<Record<string, boolean>>({});
   const [panel, setPanel] = useState<Panel>(null);
   const [sheet, setSheet] = useState<SheetState>(null);
 
@@ -117,6 +132,8 @@ export default function CartaoDetalhe() {
   const [pCat, setPCat] = useState<string | null>(null);
   const [pFirst, setPFirst] = useState("");
   const [pTouched, setPTouched] = useState(false);
+  const [pPerson, setPPerson] = useState<string | null>(null);
+  const [pPersonAmt, setPPersonAmt] = useState("");
 
   // formulário de pagamento
   const [payAcc, setPayAcc] = useState("");
@@ -128,12 +145,14 @@ export default function CartaoDetalhe() {
   useEffect(() => {
     setLoaded(false);
     setPanel(null);
+    setSheet(null);
     setOpen({});
+    setOpenPerson({});
     setError("");
   }, [id]);
 
   const load = useCallback(async () => {
-    const [cd, iv, it, pu, pa, ac, tp, ct] = await Promise.all([
+    const [cd, iv, it, pu, pa, ac, tp, ct, pe, pi] = await Promise.all([
       supabase
         .from("credit_cards")
         .select(
@@ -149,7 +168,7 @@ export default function CartaoDetalhe() {
       supabase
         .from("card_installments")
         .select(
-          "purchase_id,category_id,description,purchase_date,number,installments,amount_cents,due_month",
+          "purchase_id,category_id,description,purchase_date,number,installments,amount_cents,due_month,person_id,person_amount_cents",
         )
         .eq("card_id", id)
         .order("purchase_date")
@@ -157,7 +176,7 @@ export default function CartaoDetalhe() {
       supabase
         .from("card_purchases")
         .select(
-          "id,type_id,category_id,purchase_date,description,total_cents,installments,first_due_month",
+          "id,type_id,category_id,purchase_date,description,total_cents,installments,first_due_month,person_id,person_cents",
         )
         .eq("card_id", id),
       supabase
@@ -174,6 +193,11 @@ export default function CartaoDetalhe() {
         .from("categories")
         .select("id,name,type_id,archived")
         .order("name"),
+      supabase.from("people").select("id,name,archived").order("name"),
+      supabase
+        .from("card_person_invoices")
+        .select("due_month,person_id,person_name,owed_cents,received_cents")
+        .eq("card_id", id),
     ]);
     const err =
       cd.error ??
@@ -183,7 +207,9 @@ export default function CartaoDetalhe() {
       pa.error ??
       ac.error ??
       tp.error ??
-      ct.error;
+      ct.error ??
+      pe.error ??
+      pi.error;
     if (err) setError(friendlyError(err));
     else {
       setCard(cd.data as CardRow | null);
@@ -194,6 +220,8 @@ export default function CartaoDetalhe() {
       setAccounts(ac.data as Account[]);
       setTypes(tp.data as TType[]);
       setCats(ct.data as Cat[]);
+      setPeople(pe.data as Person[]);
+      setPersonInvs(pi.data as PersonInv[]);
     }
     setLoaded(true);
   }, [id]);
@@ -215,6 +243,10 @@ export default function CartaoDetalhe() {
   const accMap = useMemo(
     () => new Map(accounts.map((a) => [a.id, a])),
     [accounts],
+  );
+  const peopleMap = useMemo(
+    () => new Map(people.map((p) => [p.id, p.name])),
+    [people],
   );
   const purchaseMap = useMemo(
     () => new Map(purchases.map((p) => [p.id, p])),
@@ -261,6 +293,8 @@ export default function CartaoDetalhe() {
     setPInst("1");
     setPCat(null);
     setPTouched(false);
+    setPPerson(null);
+    setPPersonAmt("");
     setPanel({ kind: "purchase", id: "new", anchor: null });
   }
 
@@ -276,6 +310,8 @@ export default function CartaoDetalhe() {
     setPCat(p.category_id);
     setPFirst(p.first_due_month);
     setPTouched(true);
+    setPPerson(p.person_id);
+    setPPersonAmt(p.person_cents === null ? "" : centsToInput(p.person_cents));
     setPanel({ kind: "purchase", id: p.id, anchor });
   }
 
@@ -302,6 +338,20 @@ export default function CartaoDetalhe() {
       return setError("Parcelas devem ser de 1 a 120.");
     const iso = parseDateBR(pDate);
     if (!iso) return setError("Data inválida. Use DD/MM/AAAA.");
+
+    let personCents: number | null = null;
+    if (pPerson && pPersonAmt.trim() !== "") {
+      personCents = parseMoneyToCents(pPersonAmt);
+      if (personCents === null || personCents <= 0)
+        return setError(
+          "Valor da pessoa inválido. Use o formato 1.234,56 ou deixe vazio.",
+        );
+      if (personCents > cents)
+        return setError(
+          "O valor da pessoa não pode passar do total da compra.",
+        );
+    }
+
     const payload = {
       type_id: pType,
       category_id: pCat,
@@ -310,6 +360,8 @@ export default function CartaoDetalhe() {
       total_cents: cents,
       installments: n,
       first_due_month: pTouched ? pFirst : firstDueMonth(card, iso),
+      person_id: pPerson,
+      person_cents: pPerson ? personCents : null,
     };
     const { error } =
       panel.id === "new"
@@ -405,6 +457,13 @@ export default function CartaoDetalhe() {
     return { text: "Paga a maior", color: t.error };
   }
 
+  function personStatus(owed: number, received: number) {
+    if (received === 0) return { text: "A receber", color: t.textMuted };
+    if (received < owed) return { text: "Recebido em parte", color: t.primary };
+    if (received === owed) return { text: "Recebido", color: t.success };
+    return { text: "Recebido a maior", color: t.error };
+  }
+
   if (!loaded) {
     return (
       <Screen>
@@ -434,6 +493,20 @@ export default function CartaoDetalhe() {
         (totalCents % nInst
           ? ` (a 1ª parcela leva a diferença: ${formatCents(Math.floor(totalCents / nInst) + (totalCents % nInst))})`
           : "")
+      : "";
+
+  let personShare: number | null = null;
+  if (pPerson && totalCents && totalCents > 0) {
+    personShare =
+      pPersonAmt.trim() === "" ? totalCents : parseMoneyToCents(pPersonAmt);
+  }
+  const sharePreview =
+    pPerson &&
+    totalCents &&
+    personShare !== null &&
+    personShare > 0 &&
+    personShare <= totalCents
+      ? `Parte de ${peopleMap.get(pPerson) ?? "pessoa"}: ${formatCents(personShare)} · sua parte: ${formatCents(totalCents - personShare)}.`
       : "";
 
   const purchaseForm =
@@ -495,6 +568,46 @@ export default function CartaoDetalhe() {
             />
           ) : null}
         </View>
+
+        <Muted>De quem é a compra</Muted>
+        <View style={wrap}>
+          <Chip
+            label="Minha"
+            selected={pPerson === null}
+            onPress={() => {
+              setPPerson(null);
+              setPPersonAmt("");
+            }}
+          />
+          {people
+            .filter((p) => !p.archived || p.id === pPerson)
+            .map((p) => (
+              <Chip
+                key={p.id}
+                label={p.name}
+                selected={pPerson === p.id}
+                onPress={() => setPPerson(p.id)}
+              />
+            ))}
+        </View>
+        {people.length === 0 ? (
+          <Muted>
+            Para lançar compras de terceiros, cadastre a pessoa em Cadastros →
+            Pessoas.
+          </Muted>
+        ) : null}
+        {pPerson ? (
+          <>
+            <Field
+              label="Valor da pessoa (R$). Vazio = a compra inteira é dela"
+              value={pPersonAmt}
+              onChangeText={setPPersonAmt}
+              keyboardType="numbers-and-punctuation"
+              placeholder="0,00"
+            />
+            {sharePreview ? <Muted>{sharePreview}</Muted> : null}
+          </>
+        ) : null}
 
         <Muted>Tipo</Muted>
         {expenseTypes.length === 0 ? (
@@ -659,7 +772,8 @@ export default function CartaoDetalhe() {
         const remaining = inv.total_cents - inv.paid_cents;
         const rows = inst.filter((i) => i.due_month === inv.due_month);
         const pays = payments.filter((p) => p.invoice_month === inv.due_month);
-
+        const pInv = personInvs.filter((x) => x.due_month === inv.due_month);
+        const owedTotal = pInv.reduce((s, x) => s + x.owed_cents, 0);
         return (
           <Card key={inv.due_month}>
             <Pressable
@@ -679,6 +793,12 @@ export default function CartaoDetalhe() {
                   Fecha {formatDateBR(inv.closing_date).slice(0, 5)} · vence{" "}
                   {formatDateBR(inv.due_date)}
                 </Muted>
+                {owedTotal > 0 ? (
+                  <Muted>
+                    Sua parte {formatCents(inv.total_cents - owedTotal)} · de
+                    terceiros {formatCents(owedTotal)}
+                  </Muted>
+                ) : null}
               </View>
               <View style={{ alignItems: "flex-end", gap: 2 }}>
                 <Text style={{ color: t.text, fontWeight: "700" }}>
@@ -699,6 +819,111 @@ export default function CartaoDetalhe() {
 
             {isOpen ? (
               <View style={{ gap: 12 }}>
+                {pInv.length > 0 ? (
+                  <View
+                    style={{
+                      gap: 8,
+                      borderTopWidth: 1,
+                      borderTopColor: t.border,
+                      paddingTop: 10,
+                    }}
+                  >
+                    <Text style={{ color: t.text, fontWeight: "700" }}>
+                      Divisão da fatura
+                    </Text>
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        justifyContent: "space-between",
+                        gap: 12,
+                      }}
+                    >
+                      <Text style={{ color: t.textMuted }}>Sua parte</Text>
+                      <Text style={{ color: t.text, fontWeight: "600" }}>
+                        {formatCents(inv.total_cents - owedTotal)}
+                      </Text>
+                    </View>
+                    {pInv.map((x) => {
+                      const key = `${inv.due_month}-${x.person_id}`;
+                      const expanded = openPerson[key] ?? false;
+                      const ps = personStatus(x.owed_cents, x.received_cents);
+                      const theirs = rows.filter(
+                        (r) => r.person_id === x.person_id,
+                      );
+                      return (
+                        <View key={key} style={{ gap: 6 }}>
+                          <Pressable
+                            onPress={() =>
+                              setOpenPerson((o) => ({ ...o, [key]: !expanded }))
+                            }
+                            style={{
+                              flexDirection: "row",
+                              alignItems: "center",
+                              gap: 8,
+                            }}
+                          >
+                            <View style={{ flex: 1 }}>
+                              <Text
+                                style={{ color: t.text, fontWeight: "600" }}
+                              >
+                                {x.person_name}
+                              </Text>
+                              <Text
+                                style={{
+                                  color: ps.color,
+                                  fontSize: 13,
+                                  fontWeight: "600",
+                                }}
+                              >
+                                {ps.text}
+                                {x.received_cents > 0
+                                  ? ` · recebido ${formatCents(x.received_cents)}`
+                                  : ""}
+                              </Text>
+                            </View>
+                            <Text style={{ color: t.text, fontWeight: "600" }}>
+                              {formatCents(x.owed_cents)}
+                            </Text>
+                            <Ionicons
+                              name={expanded ? "chevron-up" : "chevron-down"}
+                              size={16}
+                              color={t.textMuted}
+                            />
+                          </Pressable>
+                          {expanded ? (
+                            <View style={{ gap: 4, paddingLeft: 8 }}>
+                              {theirs.length === 0 ? (
+                                <Muted>
+                                  Nenhuma parcela dela nesta fatura.
+                                </Muted>
+                              ) : null}
+                              {theirs.map((r) => (
+                                <View
+                                  key={`${r.purchase_id}-${r.number}`}
+                                  style={{
+                                    flexDirection: "row",
+                                    justifyContent: "space-between",
+                                    gap: 12,
+                                  }}
+                                >
+                                  <Text style={{ color: t.textMuted, flex: 1 }}>
+                                    {formatDateBR(r.purchase_date).slice(0, 5)}{" "}
+                                    · {r.description} · {r.number}/
+                                    {r.installments}
+                                  </Text>
+                                  <Text style={{ color: t.text }}>
+                                    {formatCents(r.person_amount_cents)}
+                                  </Text>
+                                </View>
+                              ))}
+                            </View>
+                          ) : null}
+                        </View>
+                      );
+                    })}
+                  </View>
+                ) : null}
+
                 {rows.length === 0 ? (
                   <Muted>Nenhuma parcela nesta fatura.</Muted>
                 ) : null}
@@ -706,14 +931,18 @@ export default function CartaoDetalhe() {
                   const key = `${r.purchase_id}-${r.number}`;
                   if (panel?.kind === "purchase" && panel.anchor === key)
                     return <View key={key}>{purchaseForm}</View>;
-
+                  const owner = r.person_id
+                    ? (peopleMap.get(r.person_id) ?? "pessoa")
+                    : null;
                   return (
                     <TapRow
                       key={key}
                       onPress={() =>
                         setSheet({
                           title: r.description,
-                          subtitle: `${formatDateBR(r.purchase_date)} · parcela ${r.number}/${r.installments}`,
+                          subtitle: `${formatDateBR(r.purchase_date)} · parcela ${r.number}/${r.installments}${
+                            owner ? ` · de ${owner}` : ""
+                          }`,
                           amount: formatCents(r.amount_cents),
                           actions: [
                             {
@@ -749,6 +978,14 @@ export default function CartaoDetalhe() {
                               ? ` · ${catMap.get(r.category_id)?.name ?? ""}`
                               : ""}
                           </Muted>
+                          {owner ? (
+                            <Muted>
+                              De {owner}: {formatCents(r.person_amount_cents)}
+                              {r.person_amount_cents < r.amount_cents
+                                ? ` · sua parte ${formatCents(r.amount_cents - r.person_amount_cents)}`
+                                : ""}
+                            </Muted>
+                          ) : null}
                         </View>
                         <Text style={{ color: t.text, fontWeight: "600" }}>
                           {formatCents(r.amount_cents)}
@@ -822,6 +1059,7 @@ export default function CartaoDetalhe() {
           </Card>
         );
       })}
+
       <ActionSheet sheet={sheet} onClose={() => setSheet(null)} />
     </Screen>
   );
