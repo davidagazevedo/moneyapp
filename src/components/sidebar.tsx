@@ -36,6 +36,7 @@ const CADASTROS: Group = {
       icon: "pricetag-outline",
       href: "/cadastros/categorias",
     },
+    { label: "Pessoas", icon: "people-outline", href: "/cadastros/pessoas" },
   ],
 };
 
