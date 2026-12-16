@@ -1,13 +1,13 @@
 import { Btn, Card, ErrorText, Field, Muted, Title } from "@/components/ui";
 import { useTheme } from "@/theme";
 import {
-    centsToInput,
-    formatCents,
-    formatDateBR,
-    friendlyError,
-    monthLabel,
-    nextMonthStart,
-    parseMoneyToCents,
+  centsToInput,
+  formatCents,
+  formatDateBR,
+  friendlyError,
+  monthLabel,
+  nextMonthStart,
+  parseMoneyToCents,
 } from "@/utils";
 import { Ionicons } from "@expo/vector-icons";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -20,10 +20,12 @@ type Row = {
   planned_expense_cents: number;
   planned_card_cents: number;
   planned_deposits_cents: number;
+  planned_receivable_cents: number;
   income_cents: number;
   expense_cents: number;
   card_cents: number;
   deposits_cents: number;
+  receivable_cents: number;
   result_cents: number;
   balance_cents: number;
 };
@@ -50,7 +52,21 @@ type DepItem = {
   planned_cents: number;
   realized_cents: number;
 };
-type Detail = { items: PItem[]; invoices: InvItem[]; deposits: DepItem[] };
+type RecItem = {
+  card_id: string;
+  person_id: string;
+  person_name: string;
+  card_name: string;
+  due_date: string;
+  owed_cents: number;
+  received_cents: number;
+};
+type Detail = {
+  items: PItem[];
+  invoices: InvItem[];
+  deposits: DepItem[];
+  receivables: RecItem[];
+};
 type TType = { id: string; effect: 1 | -1 };
 
 export function Doze({
@@ -109,7 +125,7 @@ export function Doze({
       setOpen(m);
       if (details[m]) return;
       const next = nextMonthStart(m);
-      const [pl, iv, dp] = await Promise.all([
+      const [pl, iv, dp, rc] = await Promise.all([
         supabase
           .from("planned_vs_actual")
           .select(
@@ -132,8 +148,16 @@ export function Doze({
           )
           .eq("month", m)
           .order("planned_date"),
+        supabase
+          .from("card_person_invoices")
+          .select(
+            "card_id,person_id,person_name,card_name,due_date,owed_cents,received_cents",
+          )
+          .eq("due_month", m)
+          .order("due_date")
+          .order("person_name"),
       ]);
-      const err = pl.error ?? iv.error ?? dp.error;
+      const err = pl.error ?? iv.error ?? dp.error ?? rc.error;
       if (err) return setError(friendlyError(err));
       setDetails((d) => ({
         ...d,
@@ -141,6 +165,7 @@ export function Doze({
           items: pl.data as PItem[],
           invoices: iv.data as InvItem[],
           deposits: dp.data as DepItem[],
+          receivables: rc.data as RecItem[],
         },
       }));
     },
@@ -254,8 +279,9 @@ export function Doze({
             {monthLabel(stats.min.month)}.
           </Muted>
           <Muted>
-            Cada mês mostra o que ainda falta realizar. O saldo parte do que há
-            hoje nas contas ativas. Reservas ficam de fora.
+            Cada mês mostra o que ainda falta realizar, inclusive o que
+            terceiros devem pagar das faturas. O saldo parte do que há hoje nas
+            contas ativas. Reservas ficam de fora.
           </Muted>
         </Card>
       ) : null}
@@ -270,11 +296,13 @@ export function Doze({
             : r.balance_cents < margin
               ? "Abaixo da margem"
               : "";
+        const hasRec = r.receivable_cents > 0 || r.planned_receivable_cents > 0;
         const differs =
           r.planned_income_cents !== r.income_cents ||
           r.planned_expense_cents !== r.expense_cents ||
           r.planned_card_cents !== r.card_cents ||
-          r.planned_deposits_cents !== r.deposits_cents;
+          r.planned_deposits_cents !== r.deposits_cents ||
+          r.planned_receivable_cents !== r.receivable_cents;
         const incomes =
           d?.items.filter((i) => typeMap.get(i.type_id) === 1) ?? [];
         const expenses =
@@ -345,6 +373,21 @@ export function Doze({
                     {formatCents(spend)}
                   </Text>
                 </View>
+                {hasRec ? (
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      justifyContent: "space-between",
+                    }}
+                  >
+                    <Text style={{ color: t.textMuted }}>
+                      A receber de terceiros
+                    </Text>
+                    <Text style={{ color: t.success, fontWeight: "600" }}>
+                      {formatCents(r.receivable_cents)}
+                    </Text>
+                  </View>
+                ) : null}
                 {r.deposits_cents > 0 ? (
                   <View
                     style={{
@@ -384,6 +427,9 @@ export function Doze({
                   Previsto original: receitas{" "}
                   {formatCents(r.planned_income_cents)} · despesas{" "}
                   {formatCents(r.planned_expense_cents + r.planned_card_cents)}
+                  {r.planned_receivable_cents > 0
+                    ? ` · a receber ${formatCents(r.planned_receivable_cents)}`
+                    : ""}
                   {r.planned_deposits_cents > 0
                     ? ` · aportes ${formatCents(r.planned_deposits_cents)}`
                     : ""}
@@ -458,6 +504,30 @@ export function Doze({
                             v.total_cents,
                             v.paid_cents,
                             v.paid_cents > 0,
+                          ),
+                        )}
+                      </>
+                    ) : null}
+
+                    {d.receivables.length > 0 ? (
+                      <>
+                        <Text
+                          style={{
+                            color: t.text,
+                            fontWeight: "700",
+                            marginTop: 4,
+                          }}
+                        >
+                          A receber de terceiros
+                        </Text>
+                        {d.receivables.map((v) =>
+                          itemLine(
+                            `${v.card_id}-${v.person_id}-${v.due_date}`,
+                            v.due_date,
+                            `${v.person_name} · fatura ${v.card_name}`,
+                            v.owed_cents,
+                            v.received_cents,
+                            v.received_cents > 0,
                           ),
                         )}
                       </>

@@ -35,6 +35,7 @@ type Planned = {
 };
 type Inv = { total_cents: number; paid_cents: number };
 type Dep = { planned_cents: number; realized_cents: number };
+type Rcv = { owed_cents: number; received_cents: number };
 
 function Line({
   left,
@@ -80,13 +81,14 @@ export function Mes() {
   const [planned, setPlanned] = useState<Planned[]>([]);
   const [invoices, setInvoices] = useState<Inv[]>([]);
   const [deps, setDeps] = useState<Dep[]>([]);
+  const [rcv, setRcv] = useState<Rcv[]>([]);
   const [error, setError] = useState("");
 
   useEffect(() => {
     let alive = true;
     (async () => {
       const next = nextMonthStart(month);
-      const [ac, tx, tp, pl, iv, dp] = await Promise.all([
+      const [ac, tx, tp, pl, iv, dp, rv] = await Promise.all([
         supabase.rpc("dashboard_month_accounts", { p_month: month }),
         supabase
           .from("transactions")
@@ -108,10 +110,20 @@ export function Mes() {
           .from("planned_deposits_vs_actual")
           .select("planned_cents,realized_cents")
           .eq("month", month),
+        supabase
+          .from("card_person_invoices")
+          .select("owed_cents,received_cents")
+          .eq("due_month", month),
       ]);
       if (!alive) return;
       const err =
-        ac.error ?? tx.error ?? tp.error ?? pl.error ?? iv.error ?? dp.error;
+        ac.error ??
+        tx.error ??
+        tp.error ??
+        pl.error ??
+        iv.error ??
+        dp.error ??
+        rv.error;
       if (err) return setError(friendlyError(err));
       setError("");
       setAccs((ac.data ?? []) as Acc[]);
@@ -120,6 +132,7 @@ export function Mes() {
       setPlanned(pl.data as Planned[]);
       setInvoices(iv.data as Inv[]);
       setDeps(dp.data as Dep[]);
+      setRcv(rv.data as Rcv[]);
     })();
     return () => {
       alive = false;
@@ -170,6 +183,12 @@ export function Mes() {
       (s, d) => s + Math.max(d.planned_cents - d.realized_cents, 0),
       0,
     );
+    const pRec = rcv.reduce((s, r) => s + r.owed_cents, 0);
+    const rRec = rcv.reduce((s, r) => s + r.received_cents, 0);
+    const fRec = rcv.reduce(
+      (s, r) => s + Math.max(r.owed_cents - r.received_cents, 0),
+      0,
+    );
     let freeInc = 0,
       freeExp = 0;
     for (const x of txs) {
@@ -190,14 +209,17 @@ export function Mes() {
       pDep,
       rDep,
       fDep,
+      pRec,
+      rRec,
+      fRec,
       freeInc,
       freeExp,
     };
-  }, [planned, invoices, deps, txs, typeMap]);
+  }, [planned, invoices, deps, rcv, txs, typeMap]);
 
   const isFuture = month >= monthStartISO(todayISO());
   const toPay = plan.fExp + plan.fCard + plan.fDep;
-  const projected = totals.closing + plan.fInc - toPay;
+  const projected = totals.closing + plan.fInc + plan.fRec - toPay;
 
   return (
     <>
@@ -275,6 +297,19 @@ export function Mes() {
             />
           </>
         ) : null}
+        {rcv.length > 0 ? (
+          <>
+            <Line
+              left="A receber de terceiros · previsto"
+              right={formatCents(plan.pRec)}
+            />
+            <Line
+              left="A receber de terceiros · recebido"
+              right={formatCents(plan.rRec)}
+              color={t.success}
+            />
+          </>
+        ) : null}
         {deps.length > 0 ? (
           <>
             <Line
@@ -304,6 +339,14 @@ export function Mes() {
             color={t.success}
             bold
           />
+          {rcv.length > 0 ? (
+            <Line
+              left="Falta receber de terceiros"
+              right={formatCents(plan.fRec)}
+              color={t.success}
+              bold
+            />
+          ) : null}
           <Line
             left="Falta pagar (despesas)"
             right={formatCents(plan.fExp)}
@@ -336,8 +379,8 @@ export function Mes() {
             />
           </View>
           <Muted>
-            Saldo atual das contas mais o que falta receber, menos o que falta
-            pagar e aportar.
+            Saldo atual das contas mais o que falta receber (inclusive de
+            terceiros), menos o que falta pagar e aportar.
           </Muted>
         </Card>
       ) : null}

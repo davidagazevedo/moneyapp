@@ -5,11 +5,11 @@ import { formatCents, friendlyError, monthStartISO, todayISO } from "@/utils";
 import { useEffect, useMemo, useState } from "react";
 import { Text, View } from "react-native";
 import Svg, {
-    Circle,
-    Line,
-    Polyline,
-    Rect,
-    Text as SvgText,
+  Circle,
+  Line,
+  Polyline,
+  Rect,
+  Text as SvgText,
 } from "react-native-svg";
 import { supabase } from "../../../lib/supabase";
 
@@ -18,6 +18,7 @@ type Row = {
   income_cents: number;
   expense_cents: number;
   card_cents: number;
+  receivable_cents: number;
   balance_cents: number;
 };
 type Cat = { category_id: string | null; name: string; total_cents: number };
@@ -99,7 +100,11 @@ export function Graficos({ margin }: { margin: number }) {
     if (rows.length === 0 || width <= 0) return null;
     const spend = (r: Row) => r.expense_cents + r.card_cents;
     const values = rows
-      .flatMap((r) => [r.income_cents, spend(r), r.balance_cents])
+      .flatMap((r) => [
+        r.income_cents + r.receivable_cents,
+        spend(r),
+        r.balance_cents,
+      ])
       .concat([0, margin]);
     const max = Math.max(...values);
     const min = Math.min(...values);
@@ -123,7 +128,7 @@ export function Graficos({ margin }: { margin: number }) {
           faturas de cartão. Barras e linha usam a mesma escala.
         </Muted>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 14 }}>
-          <Legend color={t.success} label="Receitas" />
+          <Legend color={t.success} label="Receitas + a receber de terceiros" />
           <Legend color={t.error} label="Despesas" />
           <Legend color={t.primary} label="Saldo" />
           <Legend color={t.textMuted} label="Margem" dashed />
@@ -153,7 +158,7 @@ export function Graficos({ margin }: { margin: number }) {
               />
               {rows.map((r, i) => {
                 const cx = padX + i * chart.slot + chart.slot / 2;
-                const inc = chart.y(r.income_cents);
+                const inc = chart.y(r.income_cents + r.receivable_cents);
                 const exp = chart.y(chart.spend(r));
                 const zero = chart.y(0);
                 return (

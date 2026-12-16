@@ -1,5 +1,6 @@
 import { ActionSheet, SheetState, TapRow } from "@/components/actions";
 import { MonthNav } from "@/components/month-nav";
+import { ReceberMes } from "@/components/receber-mes";
 import {
   Btn,
   Card,
@@ -94,6 +95,7 @@ export default function Planejamento() {
   const [freeDeposits, setFreeDeposits] = useState<FreeDeposit[]>([]);
   const [reserves, setReserves] = useState<Reserve[]>([]);
   const [error, setError] = useState("");
+  const [rec, setRec] = useState({ planned: 0, received: 0 });
   const [sheet, setSheet] = useState<SheetState>(null);
 
   // mode: null (fechado) | "new" | id do previsto em edição
@@ -257,9 +259,15 @@ export default function Planejamento() {
   }, [items, unplanned, typeMap]);
 
   const plannedResult =
-    summary.plannedResult - cardTotals.planned - depTotals.planned;
+    summary.plannedResult -
+    cardTotals.planned -
+    depTotals.planned +
+    rec.planned;
   const realizedResult =
-    summary.realizedResult - cardTotals.realized - depTotals.realized;
+    summary.realizedResult -
+    cardTotals.realized -
+    depTotals.realized +
+    rec.received;
   const hasDeposits = deposits.length > 0 || freeDeposits.length > 0;
   const hasAnything =
     summary.rows.length > 0 || invoices.length > 0 || hasDeposits;
@@ -482,6 +490,17 @@ export default function Planejamento() {
 
       <Card>
         <Title>Previsto x realizado</Title>
+        {rec.planned > 0 || rec.received > 0 ? (
+          <View style={{ gap: 2 }}>
+            <Text style={{ color: t.text, fontWeight: "600" }}>
+              A receber de terceiros (+)
+            </Text>
+            <Muted>
+              Previsto {formatCents(rec.planned)} · Recebido{" "}
+              {formatCents(rec.received)}
+            </Muted>
+          </View>
+        ) : null}
         {!hasAnything ? (
           <Muted>Nada previsto nem lançado neste mês.</Muted>
         ) : null}
@@ -844,6 +863,7 @@ export default function Planejamento() {
         );
       })}
 
+      <ReceberMes month={month} onTotals={setRec} />
       {freeDeposits.length > 0 ? (
         <Card>
           <Title>Aportes sem previsão</Title>
