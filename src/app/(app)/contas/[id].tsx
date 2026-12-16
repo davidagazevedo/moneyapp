@@ -42,6 +42,7 @@ type Acc = {
   withdrawals_cents: number;
   transfers_in_cents: number;
   transfers_out_cents: number;
+  receipts_cents: number;
   closing_cents: number;
 };
 type Tx = {
@@ -73,6 +74,14 @@ type Tr = {
   description: string | null;
   created_at: string;
 };
+type Rc = {
+  id: string;
+  person_id: string;
+  amount_cents: number;
+  date: string;
+  description: string | null;
+  created_at: string;
+};
 type TType = { id: string; name: string; effect: 1 | -1; archived: boolean };
 type Cat = { id: string; name: string; type_id: string; archived: boolean };
 type PlannedOpt = {
@@ -84,9 +93,10 @@ type PlannedOpt = {
 };
 type Entry = {
   key: string;
-  kind: "tx" | "card" | "reserve" | "transfer";
+  kind: "tx" | "card" | "reserve" | "transfer" | "receipt";
   txId?: string;
   cardId?: string;
+  personId?: string;
   date: string;
   created: string;
   label: string;
@@ -144,10 +154,12 @@ export default function ContaBancaria() {
   const [txs, setTxs] = useState<Tx[]>([]);
   const [mvs, setMvs] = useState<Mv[]>([]);
   const [trs, setTrs] = useState<Tr[]>([]);
+  const [rcs, setRcs] = useState<Rc[]>([]);
   const [types, setTypes] = useState<TType[]>([]);
   const [cats, setCats] = useState<Cat[]>([]);
   const [reserves, setReserves] = useState<{ id: string; name: string }[]>([]);
   const [accounts, setAccounts] = useState<{ id: string; name: string }[]>([]);
+  const [people, setPeople] = useState<{ id: string; name: string }[]>([]);
   const [options, setOptions] = useState<PlannedOpt[]>([]);
   const [error, setError] = useState("");
   const [sheet, setSheet] = useState<SheetState>(null);
@@ -175,7 +187,7 @@ export default function ContaBancaria() {
     let alive = true;
     (async () => {
       const next = nextMonthStart(month);
-      const [ex, tx, mv, tr, tp, ct, rs, ac] = await Promise.all([
+      const [ex, tx, mv, tr, tp, ct, rs, ac, rc, pe] = await Promise.all([
         supabase.rpc("dashboard_month_accounts", { p_month: month }),
         supabase
           .from("transactions")
@@ -210,6 +222,13 @@ export default function ContaBancaria() {
           .order("name"),
         supabase.from("reserves").select("id,name"),
         supabase.from("accounts").select("id,name"),
+        supabase
+          .from("person_receipts")
+          .select("id,person_id,amount_cents,date,description,created_at")
+          .eq("account_id", id)
+          .gte("date", month)
+          .lt("date", next),
+        supabase.from("people").select("id,name"),
       ]);
       if (!alive) return;
       const err =
@@ -220,7 +239,9 @@ export default function ContaBancaria() {
         tp.error ??
         ct.error ??
         rs.error ??
-        ac.error;
+        ac.error ??
+        rc.error ??
+        pe.error;
       if (err) {
         setError(friendlyError(err));
         setLoaded(true);
@@ -236,6 +257,8 @@ export default function ContaBancaria() {
       setCats(ct.data as Cat[]);
       setReserves(rs.data as { id: string; name: string }[]);
       setAccounts(ac.data as { id: string; name: string }[]);
+      setRcs(rc.data as Rc[]);
+      setPeople(pe.data as { id: string; name: string }[]);
       setLoaded(true);
     })();
     return () => {
@@ -255,6 +278,10 @@ export default function ContaBancaria() {
   const accMap = useMemo(
     () => new Map(accounts.map((a) => [a.id, a.name])),
     [accounts],
+  );
+  const peopleMap = useMemo(
+    () => new Map(people.map((p) => [p.id, p.name])),
+    [people],
   );
   const txMap = useMemo(() => new Map(txs.map((x) => [x.id, x])), [txs]);
 
@@ -335,6 +362,19 @@ export default function ContaBancaria() {
         cents: x.amount_cents,
       });
     }
+    for (const x of rcs) {
+      entries.push({
+        key: `p-${x.id}`,
+        kind: "receipt",
+        personId: x.person_id,
+        date: x.date,
+        created: x.created_at,
+        label: `Recebimento de ${peopleMap.get(x.person_id) ?? "pessoa"}`,
+        sub: x.description || "Reembolso (não é receita)",
+        sign: 1,
+        cents: x.amount_cents,
+      });
+    }
     entries.sort((a, b) =>
       a.date !== b.date
         ? a.date < b.date
@@ -351,7 +391,7 @@ export default function ContaBancaria() {
       balance += e.sign * e.cents;
       return { ...e, balance };
     });
-  }, [txs, mvs, trs, typeMap, catMap, resMap, accMap, acc, id]);
+  }, [txs, mvs, trs, rcs, typeMap, catMap, resMap, accMap, peopleMap, acc, id]);
 
   const shown = list.filter((e) =>
     filter === "all" ? true : filter === "in" ? e.sign === 1 : e.sign === -1,
@@ -402,6 +442,18 @@ export default function ContaBancaria() {
             label: "Abrir Reservas",
             icon: "trending-up-outline",
             onPress: () => router.push("/reservas" as Href),
+          },
+        ],
+      });
+    } else if (e.kind === "receipt" && e.personId) {
+      const personId = e.personId;
+      setSheet({
+        ...base,
+        actions: [
+          {
+            label: "Abrir pessoa (editar ou excluir)",
+            icon: "people-outline",
+            onPress: () => router.push(`/receber/${personId}` as Href),
           },
         ],
       });
@@ -638,6 +690,10 @@ export default function ContaBancaria() {
           left="(−) Transferências enviadas"
           right={formatCents(acc.transfers_out_cents)}
         />
+        <Line
+          left="(+) Recebimentos de pessoas"
+          right={formatCents(acc.receipts_cents)}
+        />
         <View
           style={{ borderTopWidth: 1, borderTopColor: t.border, paddingTop: 8 }}
         >
@@ -649,8 +705,8 @@ export default function ContaBancaria() {
           />
         </View>
         <Muted>
-          Aportes, resgates e transferências não contam como receita nem
-          despesa.
+          Aportes, resgates, transferências e recebimentos de pessoas não contam
+          como receita nem despesa.
         </Muted>
       </Card>
 
@@ -724,7 +780,11 @@ export default function ContaBancaria() {
               ) : null}
             </>
           );
-          const tappable = !!e.txId || !!e.cardId || e.kind === "reserve";
+          const tappable =
+            !!e.txId ||
+            !!e.cardId ||
+            e.kind === "reserve" ||
+            e.kind === "receipt";
           return tappable ? (
             <TapRow key={e.key} onPress={() => openSheet(e)}>
               {content}

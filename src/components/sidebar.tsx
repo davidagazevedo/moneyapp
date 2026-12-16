@@ -18,6 +18,7 @@ const TOP: Item[] = [
   { label: "Simulação", icon: "analytics-outline", href: "/simulacao" },
   { label: "Projetos", icon: "bulb-outline", href: "/projetos" },
   { label: "Reservas", icon: "trending-up-outline", href: "/reservas" },
+  { label: "A receber", icon: "cash-outline", href: "/receber" },
 ];
 
 const CADASTROS: Group = {
@@ -49,6 +50,7 @@ export function pageTitle(pathname: string): string {
   if (pathname.startsWith("/contas/")) return "Contas Bancárias";
   if (pathname.startsWith("/projetos/")) return "Projeto";
   if (pathname.startsWith("/simulacao/")) return "Cenário";
+  if (pathname.startsWith("/receber/")) return "Pessoa";
 
   const all: Item[] = [...TOP, ...CADASTROS.children, ...BOTTOM];
   return all.find((i) => i.href === pathname)?.label ?? "MoneyApp";
