@@ -54,8 +54,14 @@ type Inst = {
   installments: number;
   amount_cents: number;
   due_month: string;
-  person_id: string | null;
   person_amount_cents: number;
+};
+type InstShare = {
+  purchase_id: string;
+  person_id: string | null;
+  number: number;
+  due_month: string;
+  amount_cents: number;
 };
 type Purchase = {
   id: string;
@@ -66,9 +72,8 @@ type Purchase = {
   total_cents: number;
   installments: number;
   first_due_month: string;
-  person_id: string | null;
-  person_cents: number | null;
 };
+type Share = { purchase_id: string; person_id: string; amount_cents: number };
 type Payment = {
   id: string;
   account_id: string;
@@ -91,6 +96,11 @@ type Panel =
   | { kind: "purchase"; id: string; anchor: string | null }
   | { kind: "pay"; month: string }
   | null;
+type Built = {
+  shares: { person_id: string; amount_cents: number }[];
+  own: number;
+  error?: string;
+};
 
 const wrap = { flexDirection: "row", flexWrap: "wrap", gap: 8 } as const;
 
@@ -110,7 +120,9 @@ export default function CartaoDetalhe() {
   const [card, setCard] = useState<CardRow | null>(null);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [inst, setInst] = useState<Inst[]>([]);
+  const [instShares, setInstShares] = useState<InstShare[]>([]);
   const [purchases, setPurchases] = useState<Purchase[]>([]);
+  const [shares, setShares] = useState<Share[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [personInvs, setPersonInvs] = useState<PersonInv[]>([]);
   const [people, setPeople] = useState<Person[]>([]);
@@ -132,8 +144,10 @@ export default function CartaoDetalhe() {
   const [pCat, setPCat] = useState<string | null>(null);
   const [pFirst, setPFirst] = useState("");
   const [pTouched, setPTouched] = useState(false);
-  const [pPerson, setPPerson] = useState<string | null>(null);
-  const [pPersonAmt, setPPersonAmt] = useState("");
+  const [pPeople, setPPeople] = useState<string[]>([]);
+  const [pSplit, setPSplit] = useState<"equal" | "custom">("equal");
+  const [pIncludeMe, setPIncludeMe] = useState(true);
+  const [pAmts, setPAmts] = useState<Record<string, string>>({});
 
   // formulário de pagamento
   const [payAcc, setPayAcc] = useState("");
@@ -152,7 +166,7 @@ export default function CartaoDetalhe() {
   }, [id]);
 
   const load = useCallback(async () => {
-    const [cd, iv, it, pu, pa, ac, tp, ct, pe, pi] = await Promise.all([
+    const [cd, iv, it, pu, pa, ac, tp, ct, pe, pi, sh, is] = await Promise.all([
       supabase
         .from("credit_cards")
         .select(
@@ -168,7 +182,7 @@ export default function CartaoDetalhe() {
       supabase
         .from("card_installments")
         .select(
-          "purchase_id,category_id,description,purchase_date,number,installments,amount_cents,due_month,person_id,person_amount_cents",
+          "purchase_id,category_id,description,purchase_date,number,installments,amount_cents,due_month,person_amount_cents",
         )
         .eq("card_id", id)
         .order("purchase_date")
@@ -176,7 +190,7 @@ export default function CartaoDetalhe() {
       supabase
         .from("card_purchases")
         .select(
-          "id,type_id,category_id,purchase_date,description,total_cents,installments,first_due_month,person_id,person_cents",
+          "id,type_id,category_id,purchase_date,description,total_cents,installments,first_due_month",
         )
         .eq("card_id", id),
       supabase
@@ -198,6 +212,14 @@ export default function CartaoDetalhe() {
         .from("card_person_invoices")
         .select("due_month,person_id,person_name,owed_cents,received_cents")
         .eq("card_id", id),
+      supabase
+        .from("card_purchase_shares")
+        .select("purchase_id,person_id,amount_cents"),
+      supabase
+        .from("card_installment_shares")
+        .select("purchase_id,person_id,number,due_month,amount_cents")
+        .eq("card_id", id)
+        .not("person_id", "is", null),
     ]);
     const err =
       cd.error ??
@@ -209,7 +231,9 @@ export default function CartaoDetalhe() {
       tp.error ??
       ct.error ??
       pe.error ??
-      pi.error;
+      pi.error ??
+      sh.error ??
+      is.error;
     if (err) setError(friendlyError(err));
     else {
       setCard(cd.data as CardRow | null);
@@ -222,6 +246,8 @@ export default function CartaoDetalhe() {
       setCats(ct.data as Cat[]);
       setPeople(pe.data as Person[]);
       setPersonInvs(pi.data as PersonInv[]);
+      setShares(sh.data as Share[]);
+      setInstShares(is.data as InstShare[]);
     }
     setLoaded(true);
   }, [id]);
@@ -251,6 +277,10 @@ export default function CartaoDetalhe() {
   const purchaseMap = useMemo(
     () => new Map(purchases.map((p) => [p.id, p])),
     [purchases],
+  );
+  const instMap = useMemo(
+    () => new Map(inst.map((i) => [`${i.purchase_id}-${i.number}`, i])),
+    [inst],
   );
 
   const visible = useMemo(
@@ -284,7 +314,71 @@ export default function CartaoDetalhe() {
         c.type_id === typeId && c.name === "Fatura de cartão" && !c.archived,
     )?.id ?? null;
 
+  // ---------- rateio ----------
+  function buildShares(): Built {
+    const total = parseMoneyToCents(pTotal);
+    if (pPeople.length === 0) return { shares: [], own: total ?? 0 };
+    if (total === null || total <= 0)
+      return {
+        shares: [],
+        own: 0,
+        error: "Informe o valor total antes de ratear.",
+      };
+
+    let list: { person_id: string; amount_cents: number }[] = [];
+    if (pSplit === "equal") {
+      const n = pPeople.length + (pIncludeMe ? 1 : 0);
+      const base = Math.floor(total / n);
+      let rem = total % n;
+      // quando você participa, os centavos que sobram ficam primeiro com você
+      if (pIncludeMe && rem > 0) rem -= 1;
+      list = pPeople.map((pid) => {
+        const extra = rem > 0 ? 1 : 0;
+        if (rem > 0) rem -= 1;
+        return { person_id: pid, amount_cents: base + extra };
+      });
+    } else {
+      for (const pid of pPeople) {
+        const c = parseMoneyToCents(pAmts[pid] ?? "");
+        if (c === null || c <= 0)
+          return {
+            shares: [],
+            own: 0,
+            error: `Informe o valor de ${peopleMap.get(pid) ?? "cada pessoa"}. Use o formato 1.234,56`,
+          };
+        list.push({ person_id: pid, amount_cents: c });
+      }
+    }
+    if (list.some((x) => x.amount_cents <= 0))
+      return {
+        shares: [],
+        own: 0,
+        error: "O valor é pequeno demais para dividir entre tantas pessoas.",
+      };
+    const sum = list.reduce((s, x) => s + x.amount_cents, 0);
+    if (sum > total)
+      return {
+        shares: [],
+        own: 0,
+        error: "A soma das partes passa do total da compra.",
+      };
+    return { shares: list, own: total - sum };
+  }
+
+  function togglePerson(pid: string) {
+    setPPeople((cur) =>
+      cur.includes(pid) ? cur.filter((x) => x !== pid) : [...cur, pid],
+    );
+  }
+
   // ---------- compra ----------
+  function resetSplit() {
+    setPPeople([]);
+    setPAmts({});
+    setPSplit("equal");
+    setPIncludeMe(true);
+  }
+
   function openNewPurchase() {
     setError("");
     setPDesc("");
@@ -293,8 +387,7 @@ export default function CartaoDetalhe() {
     setPInst("1");
     setPCat(null);
     setPTouched(false);
-    setPPerson(null);
-    setPPersonAmt("");
+    resetSplit();
     setPanel({ kind: "purchase", id: "new", anchor: null });
   }
 
@@ -310,8 +403,15 @@ export default function CartaoDetalhe() {
     setPCat(p.category_id);
     setPFirst(p.first_due_month);
     setPTouched(true);
-    setPPerson(p.person_id);
-    setPPersonAmt(p.person_cents === null ? "" : centsToInput(p.person_cents));
+    const mine = shares.filter((s) => s.purchase_id === p.id);
+    setPPeople(mine.map((s) => s.person_id));
+    setPAmts(
+      Object.fromEntries(
+        mine.map((s) => [s.person_id, centsToInput(s.amount_cents)]),
+      ),
+    );
+    setPSplit("custom");
+    setPIncludeMe(true);
     setPanel({ kind: "purchase", id: p.id, anchor });
   }
 
@@ -339,39 +439,21 @@ export default function CartaoDetalhe() {
     const iso = parseDateBR(pDate);
     if (!iso) return setError("Data inválida. Use DD/MM/AAAA.");
 
-    let personCents: number | null = null;
-    if (pPerson && pPersonAmt.trim() !== "") {
-      personCents = parseMoneyToCents(pPersonAmt);
-      if (personCents === null || personCents <= 0)
-        return setError(
-          "Valor da pessoa inválido. Use o formato 1.234,56 ou deixe vazio.",
-        );
-      if (personCents > cents)
-        return setError(
-          "O valor da pessoa não pode passar do total da compra.",
-        );
-    }
+    const built = buildShares();
+    if (built.error) return setError(built.error);
 
-    const payload = {
-      type_id: pType,
-      category_id: pCat,
-      purchase_date: iso,
-      description: pDesc.trim(),
-      total_cents: cents,
-      installments: n,
-      first_due_month: pTouched ? pFirst : firstDueMonth(card, iso),
-      person_id: pPerson,
-      person_cents: pPerson ? personCents : null,
-    };
-    const { error } =
-      panel.id === "new"
-        ? await supabase
-            .from("card_purchases")
-            .insert({ ...payload, card_id: card.id })
-        : await supabase
-            .from("card_purchases")
-            .update(payload)
-            .eq("id", panel.id);
+    const { error } = await supabase.rpc("save_card_purchase", {
+      p_id: panel.id === "new" ? null : panel.id,
+      p_card: card.id,
+      p_type: pType,
+      p_category: pCat,
+      p_date: iso,
+      p_description: pDesc.trim(),
+      p_total: cents,
+      p_installments: n,
+      p_first_due_month: pTouched ? pFirst : firstDueMonth(card, iso),
+      p_shares: built.shares,
+    });
     if (error) return setError(friendlyError(error));
     setPanel(null);
     load();
@@ -495,19 +577,7 @@ export default function CartaoDetalhe() {
           : "")
       : "";
 
-  let personShare: number | null = null;
-  if (pPerson && totalCents && totalCents > 0) {
-    personShare =
-      pPersonAmt.trim() === "" ? totalCents : parseMoneyToCents(pPersonAmt);
-  }
-  const sharePreview =
-    pPerson &&
-    totalCents &&
-    personShare !== null &&
-    personShare > 0 &&
-    personShare <= totalCents
-      ? `Parte de ${peopleMap.get(pPerson) ?? "pessoa"}: ${formatCents(personShare)} · sua parte: ${formatCents(totalCents - personShare)}.`
-      : "";
+  const preview = pPeople.length > 0 ? buildShares() : null;
 
   const purchaseForm =
     panel?.kind === "purchase" ? (
@@ -569,45 +639,86 @@ export default function CartaoDetalhe() {
           ) : null}
         </View>
 
-        <Muted>De quem é a compra</Muted>
+        <Muted>
+          Dividir com pessoas (opcional): toque para marcar uma ou mais
+        </Muted>
         <View style={wrap}>
-          <Chip
-            label="Minha"
-            selected={pPerson === null}
-            onPress={() => {
-              setPPerson(null);
-              setPPersonAmt("");
-            }}
-          />
           {people
-            .filter((p) => !p.archived || p.id === pPerson)
+            .filter((p) => !p.archived || pPeople.includes(p.id))
             .map((p) => (
               <Chip
                 key={p.id}
                 label={p.name}
-                selected={pPerson === p.id}
-                onPress={() => setPPerson(p.id)}
+                selected={pPeople.includes(p.id)}
+                onPress={() => togglePerson(p.id)}
               />
             ))}
         </View>
         {people.length === 0 ? (
           <Muted>
-            Para lançar compras de terceiros, cadastre a pessoa em Cadastros →
-            Pessoas.
+            Para ratear compras, cadastre as pessoas em Cadastros → Pessoas.
           </Muted>
         ) : null}
-        {pPerson ? (
+        {pPeople.length === 0 ? (
+          <Muted>Ninguém marcado: a compra é só sua.</Muted>
+        ) : (
           <>
-            <Field
-              label="Valor da pessoa (R$). Vazio = a compra inteira é dela"
-              value={pPersonAmt}
-              onChangeText={setPPersonAmt}
-              keyboardType="numbers-and-punctuation"
-              placeholder="0,00"
-            />
-            {sharePreview ? <Muted>{sharePreview}</Muted> : null}
+            <Muted>Como dividir</Muted>
+            <View style={wrap}>
+              <Chip
+                label="Igualmente"
+                selected={pSplit === "equal"}
+                onPress={() => setPSplit("equal")}
+              />
+              <Chip
+                label="Valores separados"
+                selected={pSplit === "custom"}
+                onPress={() => setPSplit("custom")}
+              />
+            </View>
+            {pSplit === "equal" ? (
+              <>
+                <Muted>Você participa da divisão?</Muted>
+                <View style={wrap}>
+                  <Chip
+                    label="Sim, divido também"
+                    selected={pIncludeMe}
+                    onPress={() => setPIncludeMe(true)}
+                  />
+                  <Chip
+                    label="Não, é só das pessoas"
+                    selected={!pIncludeMe}
+                    onPress={() => setPIncludeMe(false)}
+                  />
+                </View>
+              </>
+            ) : (
+              pPeople.map((pid) => (
+                <Field
+                  key={pid}
+                  label={`Valor de ${peopleMap.get(pid) ?? "pessoa"} (R$)`}
+                  value={pAmts[pid] ?? ""}
+                  onChangeText={(v) => setPAmts((a) => ({ ...a, [pid]: v }))}
+                  keyboardType="numbers-and-punctuation"
+                  placeholder="0,00"
+                />
+              ))
+            )}
+            {preview && !preview.error ? (
+              <View style={{ gap: 2 }}>
+                {preview.shares.map((s) => (
+                  <Muted key={s.person_id}>
+                    {peopleMap.get(s.person_id) ?? "Pessoa"}:{" "}
+                    {formatCents(s.amount_cents)}
+                  </Muted>
+                ))}
+                <Muted>Sua parte: {formatCents(preview.own)}</Muted>
+              </View>
+            ) : preview?.error && totalCents ? (
+              <Text style={{ color: t.error }}>{preview.error}</Text>
+            ) : null}
           </>
-        ) : null}
+        )}
 
         <Muted>Tipo</Muted>
         {expenseTypes.length === 0 ? (
@@ -847,8 +958,10 @@ export default function CartaoDetalhe() {
                       const key = `${inv.due_month}-${x.person_id}`;
                       const expanded = openPerson[key] ?? false;
                       const ps = personStatus(x.owed_cents, x.received_cents);
-                      const theirs = rows.filter(
-                        (r) => r.person_id === x.person_id,
+                      const theirs = instShares.filter(
+                        (s) =>
+                          s.person_id === x.person_id &&
+                          s.due_month === inv.due_month,
                       );
                       return (
                         <View key={key} style={{ gap: 6 }}>
@@ -897,25 +1010,33 @@ export default function CartaoDetalhe() {
                                   Nenhuma parcela dela nesta fatura.
                                 </Muted>
                               ) : null}
-                              {theirs.map((r) => (
-                                <View
-                                  key={`${r.purchase_id}-${r.number}`}
-                                  style={{
-                                    flexDirection: "row",
-                                    justifyContent: "space-between",
-                                    gap: 12,
-                                  }}
-                                >
-                                  <Text style={{ color: t.textMuted, flex: 1 }}>
-                                    {formatDateBR(r.purchase_date).slice(0, 5)}{" "}
-                                    · {r.description} · {r.number}/
-                                    {r.installments}
-                                  </Text>
-                                  <Text style={{ color: t.text }}>
-                                    {formatCents(r.person_amount_cents)}
-                                  </Text>
-                                </View>
-                              ))}
+                              {theirs.map((s) => {
+                                const r = instMap.get(
+                                  `${s.purchase_id}-${s.number}`,
+                                );
+                                return (
+                                  <View
+                                    key={`${s.purchase_id}-${s.number}`}
+                                    style={{
+                                      flexDirection: "row",
+                                      justifyContent: "space-between",
+                                      gap: 12,
+                                    }}
+                                  >
+                                    <Text
+                                      style={{ color: t.textMuted, flex: 1 }}
+                                    >
+                                      {r
+                                        ? `${formatDateBR(r.purchase_date).slice(0, 5)} · ${r.description} · `
+                                        : ""}
+                                      {s.number}/{r?.installments ?? ""}
+                                    </Text>
+                                    <Text style={{ color: t.text }}>
+                                      {formatCents(s.amount_cents)}
+                                    </Text>
+                                  </View>
+                                );
+                              })}
                             </View>
                           ) : null}
                         </View>
@@ -931,9 +1052,16 @@ export default function CartaoDetalhe() {
                   const key = `${r.purchase_id}-${r.number}`;
                   if (panel?.kind === "purchase" && panel.anchor === key)
                     return <View key={key}>{purchaseForm}</View>;
-                  const owner = r.person_id
-                    ? (peopleMap.get(r.person_id) ?? "pessoa")
-                    : null;
+                  const parts = instShares.filter(
+                    (s) =>
+                      s.purchase_id === r.purchase_id && s.number === r.number,
+                  );
+                  const partsText = parts
+                    .map(
+                      (s) =>
+                        `${peopleMap.get(s.person_id ?? "") ?? "pessoa"} ${formatCents(s.amount_cents)}`,
+                    )
+                    .join(" · ");
                   return (
                     <TapRow
                       key={key}
@@ -941,7 +1069,7 @@ export default function CartaoDetalhe() {
                         setSheet({
                           title: r.description,
                           subtitle: `${formatDateBR(r.purchase_date)} · parcela ${r.number}/${r.installments}${
-                            owner ? ` · de ${owner}` : ""
+                            parts.length > 0 ? " · rateada" : ""
                           }`,
                           amount: formatCents(r.amount_cents),
                           actions: [
@@ -978,12 +1106,12 @@ export default function CartaoDetalhe() {
                               ? ` · ${catMap.get(r.category_id)?.name ?? ""}`
                               : ""}
                           </Muted>
-                          {owner ? (
+                          {parts.length > 0 ? (
                             <Muted>
-                              De {owner}: {formatCents(r.person_amount_cents)}
-                              {r.person_amount_cents < r.amount_cents
-                                ? ` · sua parte ${formatCents(r.amount_cents - r.person_amount_cents)}`
-                                : ""}
+                              Rateio: {partsText} · sua parte{" "}
+                              {formatCents(
+                                r.amount_cents - r.person_amount_cents,
+                              )}
                             </Muted>
                           ) : null}
                         </View>
