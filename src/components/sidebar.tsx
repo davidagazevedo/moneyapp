@@ -19,6 +19,16 @@ const TOP: Item[] = [
   { label: "Projetos", icon: "bulb-outline", href: "/projetos" },
   { label: "Reservas", icon: "trending-up-outline", href: "/reservas" },
   { label: "A receber", icon: "cash-outline", href: "/receber" },
+  {
+    label: "Despesas compartilhadas",
+    icon: "people-circle-outline",
+    href: "/compartilhadas",
+  },
+  {
+    label: "Empréstimos",
+    icon: "swap-horizontal-outline",
+    href: "/emprestimos",
+  },
 ];
 
 const CADASTROS: Group = {

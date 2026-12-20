@@ -149,7 +149,7 @@ export function Doze({
           .eq("month", m)
           .order("planned_date"),
         supabase
-          .from("card_person_invoices")
+                    .from("third_party_flows")
           .select(
             "card_id,person_id,person_name,card_name,due_date,owed_cents,received_cents",
           )
@@ -296,7 +296,7 @@ export function Doze({
             : r.balance_cents < margin
               ? "Abaixo da margem"
               : "";
-        const hasRec = r.receivable_cents > 0 || r.planned_receivable_cents > 0;
+                const hasRec = r.receivable_cents !== 0 || r.planned_receivable_cents !== 0;
         const differs =
           r.planned_income_cents !== r.income_cents ||
           r.planned_expense_cents !== r.expense_cents ||
@@ -524,7 +524,7 @@ export function Doze({
                           itemLine(
                             `${v.card_id}-${v.person_id}-${v.due_date}`,
                             v.due_date,
-                            `${v.person_name} · fatura ${v.card_name}`,
+                            `${v.person_name} · ${v.card_name}`
                             v.owed_cents,
                             v.received_cents,
                             v.received_cents > 0,

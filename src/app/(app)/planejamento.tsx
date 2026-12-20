@@ -490,10 +490,10 @@ export default function Planejamento() {
 
       <Card>
         <Title>Previsto x realizado</Title>
-        {rec.planned > 0 || rec.received > 0 ? (
+        {rec.planned !== 0 || rec.received !== 0 ? (
           <View style={{ gap: 2 }}>
             <Text style={{ color: t.text, fontWeight: "600" }}>
-              A receber de terceiros (+)
+              Terceiros e empréstimos (a receber − a pagar)
             </Text>
             <Muted>
               Previsto {formatCents(rec.planned)} · Recebido{" "}

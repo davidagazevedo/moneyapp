@@ -36,6 +36,7 @@ type Planned = {
 type Inv = { total_cents: number; paid_cents: number };
 type Dep = { planned_cents: number; realized_cents: number };
 type Rcv = { owed_cents: number; received_cents: number };
+type Pay = { owed_cents: number; paid_cents: number };
 
 function Line({
   left,
@@ -82,13 +83,14 @@ export function Mes() {
   const [invoices, setInvoices] = useState<Inv[]>([]);
   const [deps, setDeps] = useState<Dep[]>([]);
   const [rcv, setRcv] = useState<Rcv[]>([]);
+  const [pay, setPay] = useState<Pay[]>([]);
   const [error, setError] = useState("");
 
   useEffect(() => {
     let alive = true;
     (async () => {
       const next = nextMonthStart(month);
-      const [ac, tx, tp, pl, iv, dp, rv] = await Promise.all([
+      const [ac, tx, tp, pl, iv, dp, rv, pv] = await Promise.all([
         supabase.rpc("dashboard_month_accounts", { p_month: month }),
         supabase
           .from("transactions")
@@ -111,8 +113,12 @@ export function Mes() {
           .select("planned_cents,realized_cents")
           .eq("month", month),
         supabase
-          .from("card_person_invoices")
+          .from("third_party_receivables")
           .select("owed_cents,received_cents")
+          .eq("due_month", month),
+        supabase
+          .from("third_party_payables")
+          .select("owed_cents,paid_cents")
           .eq("due_month", month),
       ]);
       if (!alive) return;
@@ -123,7 +129,8 @@ export function Mes() {
         pl.error ??
         iv.error ??
         dp.error ??
-        rv.error;
+        rv.error ??
+        pv.error;
       if (err) return setError(friendlyError(err));
       setError("");
       setAccs((ac.data ?? []) as Acc[]);
@@ -133,6 +140,7 @@ export function Mes() {
       setInvoices(iv.data as Inv[]);
       setDeps(dp.data as Dep[]);
       setRcv(rv.data as Rcv[]);
+      setPay(pv.data as Pay[]);
     })();
     return () => {
       alive = false;
@@ -189,6 +197,12 @@ export function Mes() {
       (s, r) => s + Math.max(r.owed_cents - r.received_cents, 0),
       0,
     );
+    const pPay = pay.reduce((s, r) => s + r.owed_cents, 0);
+    const rPay = pay.reduce((s, r) => s + r.paid_cents, 0);
+    const fPay = pay.reduce(
+      (s, r) => s + Math.max(r.owed_cents - r.paid_cents, 0),
+      0,
+    );
     let freeInc = 0,
       freeExp = 0;
     for (const x of txs) {
@@ -212,13 +226,16 @@ export function Mes() {
       pRec,
       rRec,
       fRec,
+      pPay,
+      rPay,
+      fPay,
       freeInc,
       freeExp,
     };
-  }, [planned, invoices, deps, rcv, txs, typeMap]);
+  }, [planned, invoices, deps, rcv, pay, txs, typeMap]);
 
   const isFuture = month >= monthStartISO(todayISO());
-  const toPay = plan.fExp + plan.fCard + plan.fDep;
+  const toPay = plan.fExp + plan.fCard + plan.fDep + plan.fPay;
   const projected = totals.closing + plan.fInc + plan.fRec - toPay;
 
   return (
@@ -310,6 +327,19 @@ export function Mes() {
             />
           </>
         ) : null}
+        {pay.length > 0 ? (
+          <>
+            <Line
+              left="Empréstimos a pagar · previstos"
+              right={formatCents(plan.pPay)}
+            />
+            <Line
+              left="Empréstimos a pagar · pagos"
+              right={formatCents(plan.rPay)}
+              color={t.error}
+            />
+          </>
+        ) : null}
         {deps.length > 0 ? (
           <>
             <Line
@@ -341,7 +371,7 @@ export function Mes() {
           />
           {rcv.length > 0 ? (
             <Line
-              left="Falta receber de terceiros"
+              left="Falta receber de terceiros e empréstimos"
               right={formatCents(plan.fRec)}
               color={t.success}
               bold
@@ -359,6 +389,14 @@ export function Mes() {
             color={t.error}
             bold
           />
+          {pay.length > 0 ? (
+            <Line
+              left="Falta pagar (empréstimos)"
+              right={formatCents(plan.fPay)}
+              color={t.error}
+              bold
+            />
+          ) : null}
           <Line
             left="Falta aportar em reservas"
             right={formatCents(plan.fDep)}
@@ -379,8 +417,8 @@ export function Mes() {
             />
           </View>
           <Muted>
-            Saldo atual das contas mais o que falta receber (inclusive de
-            terceiros), menos o que falta pagar e aportar.
+            Saldo atual das contas mais o que falta receber, menos o que falta
+            pagar e aportar.
           </Muted>
         </Card>
       ) : null}
