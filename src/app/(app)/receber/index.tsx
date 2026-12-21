@@ -14,6 +14,9 @@ type Bal = {
   owed_due_cents: number;
   owed_future_cents: number;
   received_cents: number;
+  payable_due_cents: number;
+  payable_future_cents: number;
+  paid_cents: number;
 };
 
 export default function Receber() {
@@ -26,7 +29,7 @@ export default function Receber() {
     supabase
       .from("person_balances")
       .select(
-        "person_id,name,archived,owed_due_cents,owed_future_cents,received_cents",
+        "person_id,name,archived,owed_due_cents,owed_future_cents,received_cents,payable_due_cents,payable_future_cents,paid_cents",
       )
       .order("name")
       .then(({ data, error }) => {
@@ -35,25 +38,29 @@ export default function Receber() {
       });
   }, []);
 
-  // pessoa arquivada só aparece se ainda houver saldo
   const shown = useMemo(
     () =>
       items.filter(
         (b) =>
           !b.archived ||
-          b.owed_due_cents + b.owed_future_cents - b.received_cents !== 0,
+          b.owed_due_cents + b.owed_future_cents - b.received_cents !== 0 ||
+          b.payable_due_cents + b.payable_future_cents - b.paid_cents !== 0,
       ),
     [items],
   );
 
   const totals = useMemo(() => {
-    let now = 0;
-    let future = 0;
+    let now = 0,
+      future = 0,
+      oweNow = 0,
+      oweFuture = 0;
     for (const b of shown) {
       now += b.owed_due_cents - b.received_cents;
       future += b.owed_future_cents;
+      oweNow += b.payable_due_cents - b.paid_cents;
+      oweFuture += b.payable_future_cents;
     }
-    return { now, future };
+    return { now, future, oweNow, oweFuture };
   }, [shown]);
 
   return (
@@ -61,7 +68,7 @@ export default function Receber() {
       <ErrorText message={error} />
 
       <Card>
-        <Title>A receber de terceiros</Title>
+        <Title>Terceiros</Title>
         <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
           <Text style={{ color: t.textMuted }}>Para receber agora</Text>
           <Text
@@ -74,30 +81,47 @@ export default function Receber() {
           </Text>
         </View>
         <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-          <Text style={{ color: t.textMuted }}>Faturas futuras</Text>
+          <Text style={{ color: t.textMuted }}>
+            A receber nos próximos meses
+          </Text>
           <Text style={{ color: t.text, fontWeight: "600" }}>
             {formatCents(totals.future)}
           </Text>
         </View>
+        {totals.oweNow > 0 || totals.oweFuture > 0 ? (
+          <View
+            style={{ flexDirection: "row", justifyContent: "space-between" }}
+          >
+            <Text style={{ color: t.textMuted }}>
+              Você deve (agora · futuro)
+            </Text>
+            <Text style={{ color: t.error, fontWeight: "600" }}>
+              {formatCents(totals.oweNow)} · {formatCents(totals.oweFuture)}
+            </Text>
+          </View>
+        ) : null}
         <Muted>
-          "Agora" é o que já venceu até este mês menos o que já foi recebido.
-          Valor negativo significa que a pessoa pagou adiantado.
+          Inclui cartões, despesas compartilhadas e empréstimos. Valor negativo
+          em "agora" significa pagamento adiantado.
         </Muted>
       </Card>
 
       <Card>
         <Title>Pessoas</Title>
         <Muted>
-          Toque numa pessoa para ver as faturas dela e registrar recebimentos.
+          Toque numa pessoa para ver tudo dela em um só lugar e registrar
+          recebimentos.
         </Muted>
         {shown.length === 0 ? (
           <Muted>
-            Nenhuma pessoa ainda. Cadastre em Cadastros → Pessoas e lance
-            compras de terceiros nos cartões.
+            Nenhuma pessoa ainda. Cadastre em Cadastros → Pessoas e use nos
+            cartões, despesas e empréstimos.
           </Muted>
         ) : null}
         {shown.map((b) => {
           const now = b.owed_due_cents - b.received_cents;
+          const owe =
+            b.payable_due_cents + b.payable_future_cents - b.paid_cents;
           return (
             <Pressable
               key={b.person_id}
@@ -127,6 +151,7 @@ export default function Receber() {
                 <Muted>
                   Futuras {formatCents(b.owed_future_cents)} · já recebido{" "}
                   {formatCents(b.received_cents)}
+                  {owe > 0 ? ` · você deve ${formatCents(owe)}` : ""}
                 </Muted>
               </View>
               <Text

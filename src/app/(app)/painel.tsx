@@ -5,12 +5,12 @@ import { Mes } from "@/components/painel/mes";
 import { Card, Chip, ErrorText, Muted, Screen, Title } from "@/components/ui";
 import { useTheme } from "@/theme";
 import {
-    addMonths,
-    formatCents,
-    formatDateBR,
-    friendlyError,
-    monthStartISO,
-    todayISO,
+  addMonths,
+  formatCents,
+  formatDateBR,
+  friendlyError,
+  monthStartISO,
+  todayISO,
 } from "@/utils";
 import { Ionicons } from "@expo/vector-icons";
 import { Href, useRouter } from "expo-router";
@@ -52,7 +52,9 @@ export default function Painel() {
       const cur = monthStartISO(today);
       const soon = addDays(today, 7);
       const [ab, rb, iv, od, st] = await Promise.all([
-        supabase.from("account_balances").select("name,balance_cents,archived"),
+        supabase
+          .from("account_balances")
+          .select("account_id,name,balance_cents,archived"),
         supabase.from("reserve_balances").select("balance_cents,archived"),
         supabase
           .from("card_invoices")
@@ -74,7 +76,12 @@ export default function Painel() {
       if (err) return setError(friendlyError(err));
 
       const accounts = (
-        ab.data as { name: string; balance_cents: number; archived: boolean }[]
+        ab.data as {
+          account_id: string;
+          name: string;
+          balance_cents: number;
+          archived: boolean;
+        }[]
       ).filter((a) => !a.archived);
       const reserves = (
         rb.data as { balance_cents: number; archived: boolean }[]
@@ -129,9 +136,9 @@ export default function Painel() {
       for (const a of accounts) {
         if (a.balance_cents < 0)
           list.push({
-            key: `neg-${a.name}`,
+            key: `neg-${a.account_id}`,
             danger: true,
-            href: "/lancamentos",
+            href: `/contas/${a.account_id}`,
             text: `A conta ${a.name} está com saldo negativo: ${formatCents(a.balance_cents)}.`,
           });
       }

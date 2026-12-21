@@ -13,7 +13,6 @@ type Group = { label: string; icon: IconName; children: Item[] };
 
 const TOP: Item[] = [
   { label: "Painel", icon: "home-outline", href: "/painel" },
-  { label: "Lançamentos", icon: "receipt-outline", href: "/lancamentos" },
   { label: "Planejamento", icon: "calendar-outline", href: "/planejamento" },
   { label: "Simulação", icon: "analytics-outline", href: "/simulacao" },
   { label: "Projetos", icon: "bulb-outline", href: "/projetos" },
@@ -37,17 +36,13 @@ const CADASTROS: Group = {
   children: [
     { label: "Contas", icon: "wallet-outline", href: "/cadastros/contas" },
     { label: "Cartões", icon: "card-outline", href: "/cadastros/cartoes" },
-    {
-      label: "Tipo de Transação",
-      icon: "swap-vertical-outline",
-      href: "/cadastros/tipos",
-    },
+    { label: "Pessoas", icon: "people-outline", href: "/cadastros/pessoas" },
+    { label: "Tipos", icon: "swap-vertical-outline", href: "/cadastros/tipos" },
     {
       label: "Categorias",
       icon: "pricetag-outline",
       href: "/cadastros/categorias",
     },
-    { label: "Pessoas", icon: "people-outline", href: "/cadastros/pessoas" },
   ],
 };
 
@@ -57,11 +52,10 @@ const BOTTOM: Item[] = [
 
 export function pageTitle(pathname: string): string {
   if (pathname.startsWith("/cartoes/")) return "Cartão de crédito";
-  if (pathname.startsWith("/contas/")) return "Contas Bancárias";
+  if (pathname.startsWith("/contas/")) return "Conta bancária";
   if (pathname.startsWith("/projetos/")) return "Projeto";
   if (pathname.startsWith("/simulacao/")) return "Cenário";
   if (pathname.startsWith("/receber/")) return "Pessoa";
-
   const all: Item[] = [...TOP, ...CADASTROS.children, ...BOTTOM];
   return all.find((i) => i.href === pathname)?.label ?? "MoneyApp";
 }
@@ -128,16 +122,13 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const insets = useSafeAreaInsets();
   const { signOut } = useSession();
   const [cards, setCards] = useState<{ id: string; name: string }[]>([]);
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({
-    Cadastros: true,
-    "Cartões de Crédito": true,
-    "Contas Bancárias": true,
-  });
   const [accountsList, setAccountsList] = useState<
     { id: string; name: string }[]
   >([]);
+  // todos os grupos começam fechados
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
-  // recarrega a lista de cartões a cada navegação (pega cartões novos)
+  // recarrega as listas a cada navegação (pega contas e cartões novos)
   useEffect(() => {
     supabase
       .from("credit_cards")
@@ -147,7 +138,6 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
       .then(({ data }) =>
         setCards((data ?? []) as { id: string; name: string }[]),
       );
-
     supabase
       .from("accounts")
       .select("id,name")
@@ -157,27 +147,6 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         setAccountsList((data ?? []) as { id: string; name: string }[]),
       );
   }, [pathname]);
-
-  const cardsGroup: Group = useMemo(
-    () => ({
-      label: "Cartões de Crédito",
-      icon: "card-outline",
-      children: cards.length
-        ? cards.map((c) => ({
-            label: c.name,
-            icon: "card-outline" as IconName,
-            href: `/cartoes/${c.id}`,
-          }))
-        : [
-            {
-              label: "Cadastrar cartão",
-              icon: "add-circle-outline" as IconName,
-              href: "/cadastros/cartoes",
-            },
-          ],
-    }),
-    [cards],
-  );
 
   const accountsGroup: Group = useMemo(
     () => ({
@@ -198,6 +167,27 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           ],
     }),
     [accountsList],
+  );
+
+  const cardsGroup: Group = useMemo(
+    () => ({
+      label: "Cartões de Crédito",
+      icon: "card-outline",
+      children: cards.length
+        ? cards.map((c) => ({
+            label: c.name,
+            icon: "card-outline" as IconName,
+            href: `/cartoes/${c.id}`,
+          }))
+        : [
+            {
+              label: "Cadastrar cartão",
+              icon: "add-circle-outline" as IconName,
+              href: "/cadastros/cartoes",
+            },
+          ],
+    }),
+    [cards],
   );
 
   const main: (Item | Group)[] = [...TOP, accountsGroup, cardsGroup, CADASTROS];
@@ -250,6 +240,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
               <Row
                 label={item.label}
                 icon={item.icon}
+                active={item.children.some((c) => pathname === c.href)}
                 onPress={() => toggle(item.label)}
                 right={
                   <Ionicons

@@ -43,6 +43,8 @@ type Acc = {
   transfers_in_cents: number;
   transfers_out_cents: number;
   receipts_cents: number;
+  loans_in_cents: number;
+  loans_out_cents: number;
   closing_cents: number;
 };
 type Tx = {
@@ -106,6 +108,15 @@ type Entry = {
 };
 type Filter = "all" | "in" | "out";
 
+type Lm = {
+  id: string;
+  kind: string;
+  mv_date: string;
+  created_at: string;
+  label: string;
+  signed_cents: number;
+};
+
 const wrap = { flexDirection: "row", flexWrap: "wrap", gap: 8 } as const;
 
 function Line({
@@ -155,6 +166,7 @@ export default function ContaBancaria() {
   const [mvs, setMvs] = useState<Mv[]>([]);
   const [trs, setTrs] = useState<Tr[]>([]);
   const [rcs, setRcs] = useState<Rc[]>([]);
+  const [lms, setLms] = useState<Lm[]>([]);
   const [types, setTypes] = useState<TType[]>([]);
   const [cats, setCats] = useState<Cat[]>([]);
   const [reserves, setReserves] = useState<{ id: string; name: string }[]>([]);
@@ -187,7 +199,7 @@ export default function ContaBancaria() {
     let alive = true;
     (async () => {
       const next = nextMonthStart(month);
-      const [ex, tx, mv, tr, tp, ct, rs, ac, rc, pe] = await Promise.all([
+      const [ex, tx, mv, tr, tp, ct, rs, ac, rc, pe, lm] = await Promise.all([
         supabase.rpc("dashboard_month_accounts", { p_month: month }),
         supabase
           .from("transactions")
@@ -229,6 +241,10 @@ export default function ContaBancaria() {
           .gte("date", month)
           .lt("date", next),
         supabase.from("people").select("id,name"),
+        supabase.rpc("account_loan_movements", {
+          p_account: id,
+          p_month: month,
+        }),
       ]);
       if (!alive) return;
       const err =
@@ -241,7 +257,9 @@ export default function ContaBancaria() {
         rs.error ??
         ac.error ??
         rc.error ??
-        pe.error;
+        pe.error ??
+        lm.error;
+
       if (err) {
         setError(friendlyError(err));
         setLoaded(true);
@@ -259,6 +277,7 @@ export default function ContaBancaria() {
       setAccounts(ac.data as { id: string; name: string }[]);
       setRcs(rc.data as Rc[]);
       setPeople(pe.data as { id: string; name: string }[]);
+      setLms((lm.data ?? []) as Lm[]);
       setLoaded(true);
     })();
     return () => {
@@ -328,7 +347,7 @@ export default function ContaBancaria() {
           "Lançamento",
         sub: x.card_id
           ? "Pagamento de fatura"
-          : `${tp?.name ?? ""}${x.category_id ? ` · ${catMap.get(x.category_id) ?? ""}` : ""}`,
+          : `${tp?.name ?? ""}${x.category_id ? ` · ${catMap.get(x.category_id) ?? ""}` : ""}${x.planned_entry_id ? " · cumpre um previsto" : ""}`,
         sign: tp?.effect === -1 ? -1 : 1,
         cents: x.amount_cents,
       });
@@ -375,6 +394,18 @@ export default function ContaBancaria() {
         cents: x.amount_cents,
       });
     }
+    for (const x of lms) {
+      entries.push({
+        key: `l-${x.kind}-${x.id}`,
+        kind: "transfer",
+        date: x.mv_date,
+        created: x.created_at,
+        label: x.label,
+        sub: "Empréstimo (não é receita nem despesa)",
+        sign: x.signed_cents >= 0 ? 1 : -1,
+        cents: Math.abs(x.signed_cents),
+      });
+    }
     entries.sort((a, b) =>
       a.date !== b.date
         ? a.date < b.date
@@ -391,7 +422,20 @@ export default function ContaBancaria() {
       balance += e.sign * e.cents;
       return { ...e, balance };
     });
-  }, [txs, mvs, trs, rcs, typeMap, catMap, resMap, accMap, peopleMap, acc, id]);
+  }, [
+    txs,
+    mvs,
+    trs,
+    rcs,
+    lms,
+    typeMap,
+    catMap,
+    resMap,
+    accMap,
+    peopleMap,
+    acc,
+    id,
+  ]);
 
   const shown = list.filter((e) =>
     filter === "all" ? true : filter === "in" ? e.sign === 1 : e.sign === -1,
@@ -693,6 +737,14 @@ export default function ContaBancaria() {
         <Line
           left="(+) Recebimentos de pessoas"
           right={formatCents(acc.receipts_cents)}
+        />
+        <Line
+          left="(+) Empréstimos recebidos"
+          right={formatCents(acc.loans_in_cents)}
+        />
+        <Line
+          left="(−) Empréstimos concedidos e parcelas pagas"
+          right={formatCents(acc.loans_out_cents)}
         />
         <View
           style={{ borderTopWidth: 1, borderTopColor: t.border, paddingTop: 8 }}

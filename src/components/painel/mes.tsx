@@ -19,6 +19,9 @@ type Acc = {
   name: string;
   archived: boolean;
   opening_cents: number;
+  income_cents: number;
+  expense_cents: number;
+  card_payments_cents: number;
   closing_cents: number;
 };
 type Tx = {
@@ -156,6 +159,9 @@ export function Mes() {
     () => ({
       opening: shown.reduce((s, a) => s + a.opening_cents, 0),
       closing: shown.reduce((s, a) => s + a.closing_cents, 0),
+      income: shown.reduce((s, a) => s + a.income_cents, 0),
+      expense: shown.reduce((s, a) => s + a.expense_cents, 0),
+      cardPaid: shown.reduce((s, a) => s + a.card_payments_cents, 0),
     }),
     [shown],
   );
@@ -286,7 +292,44 @@ export function Mes() {
           </Pressable>
         ))}
       </Card>
-
+      <Card>
+        <Title>Movimento das contas no mês</Title>
+        <Line
+          left="Entradas (receitas)"
+          right={formatCents(totals.income)}
+          color={t.success}
+        />
+        <Line
+          left="Saídas (despesas)"
+          right={formatCents(totals.expense)}
+          color={t.error}
+        />
+        <Line
+          left="Pagamentos de fatura"
+          right={formatCents(totals.cardPaid)}
+          color={t.error}
+        />
+        <View
+          style={{ borderTopWidth: 1, borderTopColor: t.border, paddingTop: 8 }}
+        >
+          <Line
+            left="Resultado"
+            right={formatCents(
+              totals.income - totals.expense - totals.cardPaid,
+            )}
+            bold
+            color={
+              totals.income - totals.expense - totals.cardPaid < 0
+                ? t.error
+                : t.text
+            }
+          />
+        </View>
+        <Muted>
+          Soma de todas as contas ativas. Transferências, aportes, recebimentos
+          de pessoas e empréstimos ficam de fora.
+        </Muted>
+      </Card>
       <Card>
         <Title>Previsto x realizado</Title>
         <Line left="Receitas · previsto" right={formatCents(plan.pInc)} />
