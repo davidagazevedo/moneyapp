@@ -1,3 +1,4 @@
+import { DateField } from "@/components/date-field";
 import {
   Btn,
   Card,
@@ -207,12 +208,7 @@ export function Transferencias({
             placeholder="0,00"
             keyboardType="numbers-and-punctuation"
           />
-          <Field
-            label="Data (DD/MM/AAAA)"
-            value={date}
-            onChangeText={setDate}
-            keyboardType="numbers-and-punctuation"
-          />
+          <DateField label="Data" value={date} onChange={setDate} />
           <Field
             label="Descrição (opcional)"
             value={desc}

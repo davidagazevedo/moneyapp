@@ -1,4 +1,5 @@
 import { ActionSheet, SheetState, TapRow } from "@/components/actions";
+import { DateField } from "@/components/date-field";
 import {
   Btn,
   Card,
@@ -605,12 +606,9 @@ export default function CartaoDetalhe() {
           keyboardType="number-pad"
         />
         {instPreview ? <Muted>{instPreview}</Muted> : null}
-        <Field
-          label="Data da compra (DD/MM/AAAA)"
-          value={pDate}
-          onChangeText={setPDate}
-          keyboardType="numbers-and-punctuation"
-        />
+
+        <DateField label="Data da compra" value={pDate} onChange={setPDate} />
+
         <Muted>
           {shownFirst
             ? `A primeira parcela cai na fatura de ${monthLabel(shownFirst)}.`
@@ -805,12 +803,13 @@ export default function CartaoDetalhe() {
           onChangeText={setPayAmount}
           keyboardType="numbers-and-punctuation"
         />
-        <Field
-          label="Data do pagamento (DD/MM/AAAA)"
+
+        <DateField
+          label="Data do pagamento"
           value={payDate}
-          onChangeText={setPayDate}
-          keyboardType="numbers-and-punctuation"
+          onChange={setPayDate}
         />
+
         {expenseTypes.length > 1 ? (
           <>
             <Muted>Tipo do lançamento</Muted>

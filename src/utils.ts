@@ -86,13 +86,48 @@ export function formatDateBR(iso: string): string {
   return `${d}/${m}/${y}`;
 }
 
-// Aceita DD/MM/AAAA. Retorna AAAA-MM-DD ou null.
+// Aceita DD/MM/AAAA e também 15/3, 15/03, 1503, 150326, 15/03/26.
+// Sem ano, usa o ano corrente. Retorna AAAA-MM-DD ou null.
 export function parseDateBR(input: string): string | null {
-  const m = input.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-  if (!m) return null;
-  const d = Number(m[1]);
-  const mo = Number(m[2]);
-  const y = Number(m[3]);
+  const s = input.trim();
+  if (!s) return null;
+  const nowY = new Date().getFullYear();
+  let d = 0;
+  let mo = 0;
+  let y = nowY;
+
+  const parts = s.split(/[\/.\-\s]+/).filter(Boolean);
+  if (parts.length === 1) {
+    const g = parts[0];
+    if (!/^\d+$/.test(g)) return null;
+    if (g.length === 4) {
+      d = Number(g.slice(0, 2));
+      mo = Number(g.slice(2, 4));
+    } else if (g.length === 6) {
+      d = Number(g.slice(0, 2));
+      mo = Number(g.slice(2, 4));
+      y = 2000 + Number(g.slice(4, 6));
+    } else if (g.length === 8) {
+      d = Number(g.slice(0, 2));
+      mo = Number(g.slice(2, 4));
+      y = Number(g.slice(4, 8));
+    } else {
+      return null;
+    }
+  } else if (parts.length === 2 || parts.length === 3) {
+    if (!parts.every((p) => /^\d+$/.test(p))) return null;
+    d = Number(parts[0]);
+    mo = Number(parts[1]);
+    if (parts.length === 3) {
+      const p = parts[2];
+      if (p.length === 2) y = 2000 + Number(p);
+      else if (p.length === 4) y = Number(p);
+      else return null;
+    }
+  } else {
+    return null;
+  }
+
   if (y < 2000 || y > 2100 || mo < 1 || mo > 12) return null;
   if (d < 1 || d > daysInMonth(y, mo)) return null;
   return toISO(y, mo, d);

@@ -1,4 +1,5 @@
 import { ActionSheet, SheetState, TapRow } from "@/components/actions";
+import { DateField } from "@/components/date-field";
 import { MonthNav } from "@/components/month-nav";
 import { Transferencias } from "@/components/transferencias";
 import {
@@ -661,12 +662,7 @@ export default function ContaBancaria() {
         placeholder="0,00"
         keyboardType="numbers-and-punctuation"
       />
-      <Field
-        label="Data (DD/MM/AAAA)"
-        value={fDate}
-        onChangeText={setFDate}
-        keyboardType="numbers-and-punctuation"
-      />
+      <DateField label="Data" value={fDate} onChange={setFDate} />
       <Field
         label="Descrição (opcional)"
         value={fDesc}
