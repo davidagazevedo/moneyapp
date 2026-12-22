@@ -45,6 +45,7 @@ type Invoice = {
   closing_date: string;
   total_cents: number;
   paid_cents: number;
+  credits_cents: number;
 };
 type Inst = {
   purchase_id: string;
@@ -74,6 +75,14 @@ type Purchase = {
   installments: number;
   first_due_month: string;
 };
+type Credit = {
+  id: string;
+  credit_date: string;
+  description: string;
+  category_id: string | null;
+  amount_cents: number;
+  invoice_month: string;
+};
 type Share = { purchase_id: string; person_id: string; amount_cents: number };
 type Payment = {
   id: string;
@@ -95,6 +104,7 @@ type TType = { id: string; name: string; effect: 1 | -1; archived: boolean };
 type Cat = { id: string; name: string; type_id: string; archived: boolean };
 type Panel =
   | { kind: "purchase"; id: string; anchor: string | null }
+  | { kind: "credit"; id: string; anchor: string | null }
   | { kind: "pay"; month: string }
   | null;
 type Built = {
@@ -123,6 +133,7 @@ export default function CartaoDetalhe() {
   const [inst, setInst] = useState<Inst[]>([]);
   const [instShares, setInstShares] = useState<InstShare[]>([]);
   const [purchases, setPurchases] = useState<Purchase[]>([]);
+  const [credits, setCredits] = useState<Credit[]>([]);
   const [shares, setShares] = useState<Share[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [personInvs, setPersonInvs] = useState<PersonInv[]>([]);
@@ -150,6 +161,14 @@ export default function CartaoDetalhe() {
   const [pIncludeMe, setPIncludeMe] = useState(true);
   const [pAmts, setPAmts] = useState<Record<string, string>>({});
 
+  // formulário de crédito
+  const [cDesc, setCDesc] = useState("");
+  const [cDate, setCDate] = useState(formatDateBR(todayISO()));
+  const [cAmount, setCAmount] = useState("");
+  const [cCat, setCCat] = useState<string | null>(null);
+  const [cFirst, setCFirst] = useState("");
+  const [cTouched, setCTouched] = useState(false);
+
   // formulário de pagamento
   const [payAcc, setPayAcc] = useState("");
   const [payAmount, setPayAmount] = useState("");
@@ -167,61 +186,71 @@ export default function CartaoDetalhe() {
   }, [id]);
 
   const load = useCallback(async () => {
-    const [cd, iv, it, pu, pa, ac, tp, ct, pe, pi, sh, is] = await Promise.all([
-      supabase
-        .from("credit_cards")
-        .select(
-          "id,name,closing_day,due_day,limit_cents,pay_account_id,archived",
-        )
-        .eq("id", id)
-        .maybeSingle(),
-      supabase
-        .from("card_invoices")
-        .select("due_month,due_date,closing_date,total_cents,paid_cents")
-        .eq("card_id", id)
-        .order("due_month"),
-      supabase
-        .from("card_installments")
-        .select(
-          "purchase_id,category_id,description,purchase_date,number,installments,amount_cents,due_month,person_amount_cents",
-        )
-        .eq("card_id", id)
-        .order("purchase_date")
-        .order("number"),
-      supabase
-        .from("card_purchases")
-        .select(
-          "id,type_id,category_id,purchase_date,description,total_cents,installments,first_due_month",
-        )
-        .eq("card_id", id),
-      supabase
-        .from("transactions")
-        .select("id,account_id,amount_cents,date,invoice_month")
-        .eq("card_id", id)
-        .order("date"),
-      supabase.from("accounts").select("id,name,archived").order("name"),
-      supabase
-        .from("transaction_types")
-        .select("id,name,effect,archived")
-        .order("name"),
-      supabase
-        .from("categories")
-        .select("id,name,type_id,archived")
-        .order("name"),
-      supabase.from("people").select("id,name,archived").order("name"),
-      supabase
-        .from("card_person_invoices")
-        .select("due_month,person_id,person_name,owed_cents,received_cents")
-        .eq("card_id", id),
-      supabase
-        .from("card_purchase_shares")
-        .select("purchase_id,person_id,amount_cents"),
-      supabase
-        .from("card_installment_shares")
-        .select("purchase_id,person_id,number,due_month,amount_cents")
-        .eq("card_id", id)
-        .not("person_id", "is", null),
-    ]);
+    const [cd, iv, it, pu, pa, ac, tp, ct, pe, pi, sh, is, cc] =
+      await Promise.all([
+        supabase
+          .from("credit_cards")
+          .select(
+            "id,name,closing_day,due_day,limit_cents,pay_account_id,archived",
+          )
+          .eq("id", id)
+          .maybeSingle(),
+        supabase
+          .from("card_invoices")
+          .select(
+            "due_month,due_date,closing_date,total_cents,paid_cents,credits_cents",
+          )
+          .eq("card_id", id)
+          .order("due_month"),
+        supabase
+          .from("card_installments")
+          .select(
+            "purchase_id,category_id,description,purchase_date,number,installments,amount_cents,due_month,person_amount_cents",
+          )
+          .eq("card_id", id)
+          .order("purchase_date")
+          .order("number"),
+        supabase
+          .from("card_purchases")
+          .select(
+            "id,type_id,category_id,purchase_date,description,total_cents,installments,first_due_month",
+          )
+          .eq("card_id", id),
+        supabase
+          .from("transactions")
+          .select("id,account_id,amount_cents,date,invoice_month")
+          .eq("card_id", id)
+          .order("date"),
+        supabase.from("accounts").select("id,name,archived").order("name"),
+        supabase
+          .from("transaction_types")
+          .select("id,name,effect,archived")
+          .order("name"),
+        supabase
+          .from("categories")
+          .select("id,name,type_id,archived")
+          .order("name"),
+        supabase.from("people").select("id,name,archived").order("name"),
+        supabase
+          .from("card_person_invoices")
+          .select("due_month,person_id,person_name,owed_cents,received_cents")
+          .eq("card_id", id),
+        supabase
+          .from("card_purchase_shares")
+          .select("purchase_id,person_id,amount_cents"),
+        supabase
+          .from("card_installment_shares")
+          .select("purchase_id,person_id,number,due_month,amount_cents")
+          .eq("card_id", id)
+          .not("person_id", "is", null),
+        supabase
+          .from("card_credits")
+          .select(
+            "id,credit_date,description,category_id,amount_cents,invoice_month",
+          )
+          .eq("card_id", id)
+          .order("credit_date"),
+      ]);
     const err =
       cd.error ??
       iv.error ??
@@ -234,7 +263,8 @@ export default function CartaoDetalhe() {
       pe.error ??
       pi.error ??
       sh.error ??
-      is.error;
+      is.error ??
+      cc.error;
     if (err) setError(friendlyError(err));
     else {
       setCard(cd.data as CardRow | null);
@@ -249,6 +279,7 @@ export default function CartaoDetalhe() {
       setPersonInvs(pi.data as PersonInv[]);
       setShares(sh.data as Share[]);
       setInstShares(is.data as InstShare[]);
+      setCredits(cc.data as Credit[]);
     }
     setLoaded(true);
   }, [id]);
@@ -260,6 +291,10 @@ export default function CartaoDetalhe() {
   const curMonth = monthStartISO(todayISO());
   const expenseTypes = useMemo(
     () => types.filter((x) => x.effect === -1 && !x.archived),
+    [types],
+  );
+  const expenseTypeIds = useMemo(
+    () => new Set(types.filter((x) => x.effect === -1).map((x) => x.id)),
     [types],
   );
   const activeAccounts = useMemo(
@@ -278,6 +313,10 @@ export default function CartaoDetalhe() {
   const purchaseMap = useMemo(
     () => new Map(purchases.map((p) => [p.id, p])),
     [purchases],
+  );
+  const creditMap = useMemo(
+    () => new Map(credits.map((c) => [c.id, c])),
+    [credits],
   );
   const instMap = useMemo(
     () => new Map(inst.map((i) => [`${i.purchase_id}-${i.number}`, i])),
@@ -308,6 +347,12 @@ export default function CartaoDetalhe() {
   useEffect(() => {
     if (!pTouched && autoFirst) setPFirst(autoFirst);
   }, [autoFirst, pTouched]);
+
+  const parsedC = parseDateBR(cDate);
+  const autoFirstC = card && parsedC ? firstDueMonth(card, parsedC) : "";
+  useEffect(() => {
+    if (!cTouched && autoFirstC) setCFirst(autoFirstC);
+  }, [autoFirstC, cTouched]);
 
   const faturaCat = (typeId: string) =>
     cats.find(
@@ -473,6 +518,87 @@ export default function CartaoDetalhe() {
     else load();
   }
 
+  // ---------- crédito ----------
+  function openNewCredit() {
+    setError("");
+    setCDesc("");
+    setCDate(formatDateBR(todayISO()));
+    setCAmount("");
+    setCCat(null);
+    setCTouched(false);
+    setPanel({ kind: "credit", id: "new", anchor: null });
+  }
+
+  function editCredit(creditId: string, anchor: string) {
+    const c = creditMap.get(creditId);
+    if (!c) return;
+    setError("");
+    setCDesc(c.description);
+    setCDate(formatDateBR(c.credit_date));
+    setCAmount(centsToInput(c.amount_cents));
+    setCCat(c.category_id);
+    setCFirst(c.invoice_month);
+    setCTouched(true);
+    setPanel({ kind: "credit", id: c.id, anchor });
+  }
+
+  function shiftCreditInvoice(n: number) {
+    const base = cTouched ? cFirst : autoFirstC;
+    if (!base) return;
+    setCFirst(addMonths(base, n));
+    setCTouched(true);
+  }
+
+  async function saveCredit() {
+    if (!card || panel?.kind !== "credit") return;
+    setError("");
+    if (!cDesc.trim())
+      return setError("Informe a descrição do crédito (ex.: Estorno da loja).");
+    const cents = parseMoneyToCents(cAmount);
+    if (cents === null || cents <= 0)
+      return setError(
+        "Informe o valor do crédito, positivo. Ele será subtraído da fatura.",
+      );
+    const iso = parseDateBR(cDate);
+    if (!iso) return setError("Data inválida. Use DD/MM/AAAA.");
+    const payload = {
+      credit_date: iso,
+      description: cDesc.trim(),
+      category_id: cCat,
+      amount_cents: cents,
+      invoice_month: cTouched ? cFirst : firstDueMonth(card, iso),
+    };
+    const { error } =
+      panel.id === "new"
+        ? await supabase
+            .from("card_credits")
+            .insert({ ...payload, card_id: card.id })
+        : await supabase
+            .from("card_credits")
+            .update(payload)
+            .eq("id", panel.id);
+    if (error) return setError(friendlyError(error));
+    setPanel(null);
+    load();
+  }
+
+  async function removeCredit(creditId: string) {
+    const c = creditMap.get(creditId);
+    if (!c) return;
+    if (
+      !(await confirmAction(
+        `Excluir o crédito "${c.description}" de ${formatCents(c.amount_cents)}?`,
+      ))
+    )
+      return;
+    const { error } = await supabase
+      .from("card_credits")
+      .delete()
+      .eq("id", creditId);
+    if (error) setError(friendlyError(error));
+    else load();
+  }
+
   // ---------- pagamento ----------
   function openPay(inv: Invoice) {
     if (!card) return;
@@ -531,10 +657,15 @@ export default function CartaoDetalhe() {
 
   function statusOf(inv: Invoice) {
     const remaining = inv.total_cents - inv.paid_cents;
-    if (inv.paid_cents === 0)
+    if (inv.paid_cents === 0) {
+      if (inv.total_cents < 0)
+        return { text: "Saldo a seu favor", color: t.success };
+      if (inv.total_cents === 0)
+        return { text: "Sem valor a pagar", color: t.success };
       return inv.due_date < todayISO()
         ? { text: "Vencida", color: t.error }
         : { text: "Em aberto", color: t.textMuted };
+    }
     if (remaining > 0) return { text: "Paga em parte", color: t.primary };
     if (remaining === 0) return { text: "Paga", color: t.success };
     return { text: "Paga a maior", color: t.error };
@@ -566,6 +697,7 @@ export default function CartaoDetalhe() {
   const nInst = parseInt(pInst, 10);
   const totalCents = parseMoneyToCents(pTotal);
   const shownFirst = pTouched ? pFirst : autoFirst;
+  const shownFirstC = cTouched ? cFirst : autoFirstC;
   const instPreview =
     totalCents &&
     totalCents > 0 &&
@@ -606,9 +738,7 @@ export default function CartaoDetalhe() {
           keyboardType="number-pad"
         />
         {instPreview ? <Muted>{instPreview}</Muted> : null}
-
         <DateField label="Data da compra" value={pDate} onChange={setPDate} />
-
         <Muted>
           {shownFirst
             ? `A primeira parcela cai na fatura de ${monthLabel(shownFirst)}.`
@@ -771,6 +901,95 @@ export default function CartaoDetalhe() {
       </Card>
     ) : null;
 
+  const creditForm =
+    panel?.kind === "credit" ? (
+      <Card>
+        <Title>
+          {panel.id === "new" ? "Novo crédito no cartão" : "Editar crédito"}
+        </Title>
+        <Muted>
+          Estornos, reembolsos e créditos do extrato. Informe o valor positivo:
+          ele é subtraído do total da fatura.
+        </Muted>
+        <Field
+          label="Descrição"
+          value={cDesc}
+          onChangeText={setCDesc}
+          placeholder="Ex.: Estorno da loja"
+        />
+        <Field
+          label="Valor do crédito (R$)"
+          value={cAmount}
+          onChangeText={setCAmount}
+          keyboardType="numbers-and-punctuation"
+          placeholder="0,00"
+        />
+        <DateField label="Data do crédito" value={cDate} onChange={setCDate} />
+        <Muted>
+          {shownFirstC
+            ? `O crédito abate a fatura de ${monthLabel(shownFirstC)}.`
+            : "Informe a data para ver a fatura."}
+        </Muted>
+        <View style={wrap}>
+          <Btn
+            small
+            variant="outline"
+            label="Fatura anterior"
+            onPress={() => shiftCreditInvoice(-1)}
+          />
+          <Btn
+            small
+            variant="outline"
+            label="Fatura seguinte"
+            onPress={() => shiftCreditInvoice(1)}
+          />
+          {cTouched ? (
+            <Btn
+              small
+              variant="outline"
+              label="Recalcular pela data"
+              onPress={() => setCTouched(false)}
+            />
+          ) : null}
+        </View>
+        <Muted>Categoria (opcional): o crédito reduz o gasto dela</Muted>
+        <View style={wrap}>
+          <Chip
+            label="Sem categoria"
+            selected={cCat === null}
+            onPress={() => setCCat(null)}
+          />
+          {cats
+            .filter(
+              (c) =>
+                expenseTypeIds.has(c.type_id) && (!c.archived || c.id === cCat),
+            )
+            .map((c) => (
+              <Chip
+                key={c.id}
+                label={c.name}
+                selected={cCat === c.id}
+                onPress={() => setCCat(c.id)}
+              />
+            ))}
+        </View>
+        <Muted>
+          O crédito é sempre seu: não reduz a parte de pessoas em compras
+          rateadas.
+        </Muted>
+        <ErrorText message={error} />
+        <Btn label="Salvar crédito" onPress={saveCredit} />
+        <Btn
+          label="Cancelar"
+          variant="outline"
+          onPress={() => {
+            setPanel(null);
+            setError("");
+          }}
+        />
+      </Card>
+    ) : null;
+
   const payForm =
     panel?.kind === "pay" ? (
       <View
@@ -803,13 +1022,11 @@ export default function CartaoDetalhe() {
           onChangeText={setPayAmount}
           keyboardType="numbers-and-punctuation"
         />
-
         <DateField
           label="Data do pagamento"
           value={payDate}
           onChange={setPayDate}
         />
-
         {expenseTypes.length > 1 ? (
           <>
             <Muted>Tipo do lançamento</Muted>
@@ -845,6 +1062,9 @@ export default function CartaoDetalhe() {
       </View>
     ) : null;
 
+  const newPanelOpen = panel?.kind === "purchase" && panel.id === "new";
+  const newCreditOpen = panel?.kind === "credit" && panel.id === "new";
+
   return (
     <Screen>
       <Card>
@@ -862,13 +1082,25 @@ export default function CartaoDetalhe() {
             {formatCents(card.limit_cents - openDebt)}
           </Muted>
         ) : null}
-        <Muted>As faturas são agrupadas pelo mês de vencimento.</Muted>
+        <Muted>
+          As faturas são agrupadas pelo mês de vencimento. Os totais já
+          descontam os créditos.
+        </Muted>
       </Card>
 
-      {panel?.kind === "purchase" && panel.id === "new" ? (
+      {newPanelOpen ? (
         purchaseForm
+      ) : newCreditOpen ? (
+        creditForm
       ) : (
-        <Btn label="+ Nova compra no cartão" onPress={openNewPurchase} />
+        <View style={wrap}>
+          <Btn label="+ Nova compra no cartão" onPress={openNewPurchase} />
+          <Btn
+            label="+ Crédito no cartão"
+            variant="outline"
+            onPress={openNewCredit}
+          />
+        </View>
       )}
       {panel === null ? <ErrorText message={error} /> : null}
 
@@ -881,6 +1113,7 @@ export default function CartaoDetalhe() {
         const st = statusOf(inv);
         const remaining = inv.total_cents - inv.paid_cents;
         const rows = inst.filter((i) => i.due_month === inv.due_month);
+        const creds = credits.filter((c) => c.invoice_month === inv.due_month);
         const pays = payments.filter((p) => p.invoice_month === inv.due_month);
         const pInv = personInvs.filter((x) => x.due_month === inv.due_month);
         const owedTotal = pInv.reduce((s, x) => s + x.owed_cents, 0);
@@ -903,6 +1136,12 @@ export default function CartaoDetalhe() {
                   Fecha {formatDateBR(inv.closing_date).slice(0, 5)} · vence{" "}
                   {formatDateBR(inv.due_date)}
                 </Muted>
+                {inv.credits_cents > 0 ? (
+                  <Muted>
+                    Compras {formatCents(inv.total_cents + inv.credits_cents)} ·
+                    créditos − {formatCents(inv.credits_cents)}
+                  </Muted>
+                ) : null}
                 {owedTotal > 0 ? (
                   <Muted>
                     Sua parte {formatCents(inv.total_cents - owedTotal)} · de
@@ -911,7 +1150,12 @@ export default function CartaoDetalhe() {
                 ) : null}
               </View>
               <View style={{ alignItems: "flex-end", gap: 2 }}>
-                <Text style={{ color: t.text, fontWeight: "700" }}>
+                <Text
+                  style={{
+                    color: inv.total_cents < 0 ? t.success : t.text,
+                    fontWeight: "700",
+                  }}
+                >
                   {formatCents(inv.total_cents)}
                 </Text>
                 <Text
@@ -1121,6 +1365,82 @@ export default function CartaoDetalhe() {
                     </TapRow>
                   );
                 })}
+
+                {creds.length > 0 ? (
+                  <View
+                    style={{
+                      gap: 8,
+                      borderTopWidth: 1,
+                      borderTopColor: t.border,
+                      paddingTop: 10,
+                    }}
+                  >
+                    <Text style={{ color: t.text, fontWeight: "700" }}>
+                      Créditos e estornos
+                    </Text>
+                    {creds.map((c) => {
+                      const key = `c-${c.id}`;
+                      if (panel?.kind === "credit" && panel.anchor === key)
+                        return <View key={key}>{creditForm}</View>;
+                      return (
+                        <TapRow
+                          key={key}
+                          onPress={() =>
+                            setSheet({
+                              title: c.description,
+                              subtitle: `${formatDateBR(c.credit_date)} · abate a fatura${
+                                c.category_id
+                                  ? ` · ${catMap.get(c.category_id)?.name ?? ""}`
+                                  : ""
+                              }`,
+                              amount: `− ${formatCents(c.amount_cents)}`,
+                              actions: [
+                                {
+                                  label: "Editar crédito",
+                                  icon: "create-outline",
+                                  onPress: () => editCredit(c.id, key),
+                                },
+                                {
+                                  label: "Excluir crédito",
+                                  icon: "trash-outline",
+                                  danger: true,
+                                  onPress: () => removeCredit(c.id),
+                                },
+                              ],
+                            })
+                          }
+                        >
+                          <View
+                            style={{
+                              flexDirection: "row",
+                              justifyContent: "space-between",
+                              gap: 12,
+                            }}
+                          >
+                            <View style={{ flex: 1, gap: 2 }}>
+                              <Text
+                                style={{ color: t.text, fontWeight: "600" }}
+                              >
+                                {c.description}
+                              </Text>
+                              <Muted>
+                                {formatDateBR(c.credit_date).slice(0, 5)}
+                                {c.category_id
+                                  ? ` · ${catMap.get(c.category_id)?.name ?? ""}`
+                                  : ""}
+                              </Muted>
+                            </View>
+                            <Text
+                              style={{ color: t.success, fontWeight: "700" }}
+                            >
+                              − {formatCents(c.amount_cents)}
+                            </Text>
+                          </View>
+                        </TapRow>
+                      );
+                    })}
+                  </View>
+                ) : null}
 
                 {pays.length > 0 ? (
                   <View
