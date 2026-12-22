@@ -27,9 +27,10 @@ import {
   parseMoneyToCents,
   todayISO,
 } from "@/utils";
+import { Ionicons } from "@expo/vector-icons";
 import { Href, useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
-import { Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { supabase } from "../../../../lib/supabase";
 
 type Acc = {
@@ -85,6 +86,14 @@ type Rc = {
   description: string | null;
   created_at: string;
 };
+type Lm = {
+  id: string;
+  kind: string;
+  mv_date: string;
+  created_at: string;
+  label: string;
+  signed_cents: number;
+};
 type TType = { id: string; name: string; effect: 1 | -1; archived: boolean };
 type Cat = { id: string; name: string; type_id: string; archived: boolean };
 type PlannedOpt = {
@@ -96,7 +105,7 @@ type PlannedOpt = {
 };
 type Entry = {
   key: string;
-  kind: "tx" | "card" | "reserve" | "transfer" | "receipt";
+  kind: "tx" | "card" | "reserve" | "transfer" | "receipt" | "loan";
   txId?: string;
   cardId?: string;
   personId?: string;
@@ -109,16 +118,14 @@ type Entry = {
 };
 type Filter = "all" | "in" | "out";
 
-type Lm = {
-  id: string;
-  kind: string;
-  mv_date: string;
-  created_at: string;
-  label: string;
-  signed_cents: number;
-};
-
 const wrap = { flexDirection: "row", flexWrap: "wrap", gap: 8 } as const;
+
+function weekday(iso: string): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(y, m - 1, d)
+    .toLocaleDateString("pt-BR", { weekday: "short" })
+    .replace(".", "");
+}
 
 function Line({
   left,
@@ -176,6 +183,7 @@ export default function ContaBancaria() {
   const [options, setOptions] = useState<PlannedOpt[]>([]);
   const [error, setError] = useState("");
   const [sheet, setSheet] = useState<SheetState>(null);
+  const [openDays, setOpenDays] = useState<Record<string, boolean>>({});
 
   // mode: null (fechado) | "new" | id do lançamento em edição
   const [mode, setMode] = useState<string | null>(null);
@@ -193,6 +201,7 @@ export default function ContaBancaria() {
     setFilter("all");
     setMode(null);
     setSheet(null);
+    setOpenDays({});
     setError("");
   }, [id]);
 
@@ -260,7 +269,6 @@ export default function ContaBancaria() {
         rc.error ??
         pe.error ??
         lm.error;
-
       if (err) {
         setError(friendlyError(err));
         setLoaded(true);
@@ -348,7 +356,9 @@ export default function ContaBancaria() {
           "Lançamento",
         sub: x.card_id
           ? "Pagamento de fatura"
-          : `${tp?.name ?? ""}${x.category_id ? ` · ${catMap.get(x.category_id) ?? ""}` : ""}${x.planned_entry_id ? " · cumpre um previsto" : ""}`,
+          : `${tp?.name ?? ""}${x.category_id ? ` · ${catMap.get(x.category_id) ?? ""}` : ""}${
+              x.planned_entry_id ? " · cumpre um previsto" : ""
+            }`,
         sign: tp?.effect === -1 ? -1 : 1,
         cents: x.amount_cents,
       });
@@ -398,7 +408,7 @@ export default function ContaBancaria() {
     for (const x of lms) {
       entries.push({
         key: `l-${x.kind}-${x.id}`,
-        kind: "transfer",
+        kind: "loan",
         date: x.mv_date,
         created: x.created_at,
         label: x.label,
@@ -438,9 +448,32 @@ export default function ContaBancaria() {
     id,
   ]);
 
-  const shown = list.filter((e) =>
-    filter === "all" ? true : filter === "in" ? e.sign === 1 : e.sign === -1,
-  );
+  // Agrupa por dia: mais recente primeiro. Totais usam todos os movimentos do dia.
+  const days = useMemo(() => {
+    const map = new Map<string, typeof list>();
+    for (const e of list) {
+      const arr = map.get(e.date) ?? [];
+      arr.push(e);
+      map.set(e.date, arr);
+    }
+    return [...map.entries()]
+      .sort((a, b) => (a[0] < b[0] ? 1 : -1))
+      .map(([date, all]) => ({
+        date,
+        all,
+        ins: all.filter((e) => e.sign === 1).reduce((s, e) => s + e.cents, 0),
+        outs: all.filter((e) => e.sign === -1).reduce((s, e) => s + e.cents, 0),
+        endBalance: all[all.length - 1].balance,
+        shown: all.filter((e) =>
+          filter === "all"
+            ? true
+            : filter === "in"
+              ? e.sign === 1
+              : e.sign === -1,
+        ),
+      }))
+      .filter((d) => d.shown.length > 0);
+  }, [list, filter]);
 
   // ---------- painel de ações ----------
   function openSheet(e: Entry) {
@@ -534,6 +567,7 @@ export default function ContaBancaria() {
   function edit(txId: string) {
     const x = txMap.get(txId);
     if (!x) return;
+    setOpenDays((d) => ({ ...d, [x.date]: true }));
     setMode(x.id);
     setFType(x.type_id);
     setFCat(x.category_id);
@@ -577,6 +611,8 @@ export default function ContaBancaria() {
         : await supabase.from("transactions").update(payload).eq("id", mode!);
     if (error) return setError(friendlyError(error));
     resetForm();
+    // o dia lançado abre sozinho
+    setOpenDays((d) => ({ ...d, [iso]: true }));
     if (monthStartISO(iso) !== month) setMonth(monthStartISO(iso));
     else reload();
   }
@@ -753,8 +789,8 @@ export default function ContaBancaria() {
           />
         </View>
         <Muted>
-          Aportes, resgates, transferências e recebimentos de pessoas não contam
-          como receita nem despesa.
+          Aportes, resgates, transferências, recebimentos de pessoas e
+          empréstimos não contam como receita nem despesa.
         </Muted>
       </Card>
 
@@ -791,70 +827,129 @@ export default function ContaBancaria() {
       </View>
 
       <Card>
-        <Title>Movimentos do mês</Title>
-        <Muted>Toque num movimento para ver as opções.</Muted>
-        {shown.length === 0 ? (
+        <Title>Movimentos por dia</Title>
+        <Muted>
+          Toque num dia para ver os movimentos dele. O dia mais recente fica no
+          topo.
+        </Muted>
+        {days.length === 0 ? (
           <Muted>Nenhum movimento neste filtro.</Muted>
         ) : null}
-        {shown.map((e) => {
-          if (e.txId && mode === e.txId)
-            return <View key={e.key}>{formCard}</View>;
-          const content = (
-            <>
-              <View
-                style={{
-                  flexDirection: "row",
-                  justifyContent: "space-between",
-                  gap: 12,
-                }}
-              >
-                <View style={{ flex: 1 }}>
-                  <Text style={{ color: t.text, fontWeight: "600" }}>
-                    {formatDateBR(e.date).slice(0, 5)} · {e.label}
-                  </Text>
-                  <Muted>{e.sub}</Muted>
-                </View>
-                <Text
-                  style={{
-                    color: e.sign === 1 ? t.success : t.error,
-                    fontWeight: "700",
-                  }}
-                >
-                  {e.sign === 1 ? "+" : "−"} {formatCents(e.cents)}
-                </Text>
-              </View>
-              {filter === "all" ? (
-                <Muted>Saldo após o movimento: {formatCents(e.balance)}</Muted>
-              ) : null}
-            </>
-          );
-          const tappable =
-            !!e.txId ||
-            !!e.cardId ||
-            e.kind === "reserve" ||
-            e.kind === "receipt";
-          return tappable ? (
-            <TapRow key={e.key} onPress={() => openSheet(e)}>
-              {content}
-            </TapRow>
-          ) : (
+        {days.map((d) => {
+          const isOpen = openDays[d.date] ?? false;
+          return (
             <View
-              key={e.key}
-              style={{
-                gap: 2,
-                borderTopWidth: 1,
-                borderTopColor: t.border,
-                paddingVertical: 10,
-              }}
+              key={d.date}
+              style={{ borderTopWidth: 1, borderTopColor: t.border }}
             >
-              {content}
+              <Pressable
+                accessibilityRole="button"
+                onPress={() =>
+                  setOpenDays((o) => ({ ...o, [d.date]: !isOpen }))
+                }
+                style={({ pressed }) => ({
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 8,
+                  paddingVertical: 10,
+                  backgroundColor: pressed ? t.border : "transparent",
+                })}
+              >
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text
+                    style={{ color: t.text, fontWeight: "700", fontSize: 16 }}
+                  >
+                    {formatDateBR(d.date).slice(0, 5)} · {weekday(d.date)}
+                  </Text>
+                  <Text style={{ fontSize: 14 }}>
+                    <Text style={{ color: t.success, fontWeight: "600" }}>
+                      Entradas {formatCents(d.ins)}
+                    </Text>
+                    <Text style={{ color: t.textMuted }}> · </Text>
+                    <Text style={{ color: t.error, fontWeight: "600" }}>
+                      Saídas {formatCents(d.outs)}
+                    </Text>
+                  </Text>
+                  <Muted>
+                    Saldo no fim do dia: {formatCents(d.endBalance)}
+                  </Muted>
+                </View>
+                <Ionicons
+                  name={isOpen ? "chevron-up" : "chevron-down"}
+                  size={18}
+                  color={t.textMuted}
+                />
+              </Pressable>
+
+              {isOpen ? (
+                <View style={{ paddingLeft: 8 }}>
+                  {d.shown.map((e) => {
+                    if (e.txId && mode === e.txId)
+                      return <View key={e.key}>{formCard}</View>;
+                    const content = (
+                      <>
+                        <View
+                          style={{
+                            flexDirection: "row",
+                            justifyContent: "space-between",
+                            gap: 12,
+                          }}
+                        >
+                          <View style={{ flex: 1 }}>
+                            <Text style={{ color: t.text, fontWeight: "600" }}>
+                              {e.label}
+                            </Text>
+                            <Muted>{e.sub}</Muted>
+                          </View>
+                          <Text
+                            style={{
+                              color: e.sign === 1 ? t.success : t.error,
+                              fontWeight: "700",
+                            }}
+                          >
+                            {e.sign === 1 ? "+" : "−"} {formatCents(e.cents)}
+                          </Text>
+                        </View>
+                        {filter === "all" ? (
+                          <Muted>
+                            Saldo após o movimento: {formatCents(e.balance)}
+                          </Muted>
+                        ) : null}
+                      </>
+                    );
+                    const tappable =
+                      !!e.txId ||
+                      !!e.cardId ||
+                      e.kind === "reserve" ||
+                      e.kind === "receipt";
+                    return tappable ? (
+                      <TapRow key={e.key} onPress={() => openSheet(e)}>
+                        {content}
+                      </TapRow>
+                    ) : (
+                      <View
+                        key={e.key}
+                        style={{
+                          gap: 2,
+                          borderTopWidth: 1,
+                          borderTopColor: t.border,
+                          paddingVertical: 10,
+                        }}
+                      >
+                        {content}
+                      </View>
+                    );
+                  })}
+                </View>
+              ) : null}
             </View>
           );
         })}
         {list.length > 0 ? (
           <Muted>
             O saldo após cada movimento só é mostrado no filtro "Todos", porque
-            depende da sequência completa.
+            depende da sequência completa. Os totais do dia somam todos os
+            movimentos, inclusive transferências, aportes e empréstimos.
           </Muted>
         ) : null}
       </Card>

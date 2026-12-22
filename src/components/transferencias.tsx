@@ -1,3 +1,4 @@
+import { ActionSheet, SheetState, TapRow } from "@/components/actions";
 import { DateField } from "@/components/date-field";
 import {
   Btn,
@@ -49,6 +50,7 @@ export function Transferencias({
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [items, setItems] = useState<Tr[]>([]);
   const [error, setError] = useState("");
+  const [sheet, setSheet] = useState<SheetState>(null);
 
   // mode: null (fechado) | "new" | id em edição
   const [mode, setMode] = useState<string | null>(null);
@@ -227,7 +229,8 @@ export function Transferencias({
     <Card>
       <Title>Transferências do mês</Title>
       <Muted>
-        Movem dinheiro entre contas e não contam como receita nem despesa.
+        Movem dinheiro entre contas e não contam como receita nem despesa. Toque
+        numa transferência para ver as opções.
       </Muted>
 
       {mode === "new" ? (
@@ -248,15 +251,31 @@ export function Transferencias({
 
       {items.map((x) => {
         if (mode === x.id) return <View key={x.id}>{form}</View>;
+        const route = `${accMap.get(x.from_account_id) ?? "?"} → ${accMap.get(x.to_account_id) ?? "?"}`;
+        const sub = `${formatDateBR(x.date)}${x.description ? ` · ${x.description}` : ""}`;
         return (
-          <View
+          <TapRow
             key={x.id}
-            style={{
-              gap: 6,
-              borderTopWidth: 1,
-              borderTopColor: t.border,
-              paddingTop: 10,
-            }}
+            onPress={() =>
+              setSheet({
+                title: route,
+                subtitle: sub,
+                amount: formatCents(x.amount_cents),
+                actions: [
+                  {
+                    label: "Editar",
+                    icon: "create-outline",
+                    onPress: () => edit(x),
+                  },
+                  {
+                    label: "Excluir",
+                    icon: "trash-outline",
+                    danger: true,
+                    onPress: () => remove(x),
+                  },
+                ],
+              })
+            }
           >
             <View
               style={{
@@ -267,35 +286,19 @@ export function Transferencias({
             >
               <View style={{ flex: 1, gap: 2 }}>
                 <Text style={{ color: t.text, fontWeight: "700" }}>
-                  {accMap.get(x.from_account_id) ?? "?"} →{" "}
-                  {accMap.get(x.to_account_id) ?? "?"}
+                  {route}
                 </Text>
-                <Muted>
-                  {formatDateBR(x.date)}
-                  {x.description ? ` · ${x.description}` : ""}
-                </Muted>
+                <Muted>{sub}</Muted>
               </View>
               <Text style={{ color: t.text, fontWeight: "700" }}>
                 {formatCents(x.amount_cents)}
               </Text>
             </View>
-            <View style={wrap}>
-              <Btn
-                small
-                variant="outline"
-                label="Editar"
-                onPress={() => edit(x)}
-              />
-              <Btn
-                small
-                variant="danger"
-                label="Excluir"
-                onPress={() => remove(x)}
-              />
-            </View>
-          </View>
+          </TapRow>
         );
       })}
+
+      <ActionSheet sheet={sheet} onClose={() => setSheet(null)} />
     </Card>
   );
 }
