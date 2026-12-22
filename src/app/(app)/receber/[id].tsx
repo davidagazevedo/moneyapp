@@ -157,6 +157,9 @@ export default function PessoaReceber() {
   const [rDate, setRDate] = useState(formatDateBR(todayISO()));
   const [rDesc, setRDesc] = useState("");
   const [rLink, setRLink] = useState<string | null>(null);
+  // lista de itens do formulário: recolhida por padrão, só mês atual e vencidos
+  const [pickOpen, setPickOpen] = useState(false);
+  const [pickFuture, setPickFuture] = useState(false);
 
   // pagamento (empréstimo que você pegou)
   const [payFor, setPayFor] = useState<Pay | null>(null);
@@ -164,6 +167,7 @@ export default function PessoaReceber() {
   const [xAmount, setXAmount] = useState("");
   const [xDate, setXDate] = useState(formatDateBR(todayISO()));
   const [xDesc, setXDesc] = useState("");
+
   // recebimento total do mês
   const [totMonth, setTotMonth] = useState<string | null>(null);
   const [tAcc, setTAcc] = useState("");
@@ -174,6 +178,9 @@ export default function PessoaReceber() {
     setMode(null);
     setFormAt(null);
     setPayFor(null);
+    setTotMonth(null);
+    setPickOpen(false);
+    setPickFuture(false);
     setSheet(null);
     setOpenMonth({});
     setOpenRow({});
@@ -384,13 +391,23 @@ export default function PessoaReceber() {
   const linkedGot = bySource.card.got + bySource.shared.got + bySource.loan.got;
   const looseGot = (bal?.received_cents ?? 0) - linkedGot;
 
-  const options = useMemo(
+  // opções do formulário: pendentes (mais o item já escolhido). Futuros só sob demanda.
+  const pending = useMemo(
     () =>
       recs.filter(
         (r) => r.owed_cents > r.received_cents || keyOfRec(r) === rLink,
       ),
     [recs, rLink],
   );
+  const pickList = useMemo(
+    () =>
+      pending.filter(
+        (r) => pickFuture || r.due_month <= curMonth || keyOfRec(r) === rLink,
+      ),
+    [pending, pickFuture, curMonth, rLink],
+  );
+  const hiddenFuture = pending.length - pickList.length;
+  const selectedRec = rLink ? (recMap.get(rLink) ?? null) : null;
 
   function statusOf(owed: number, got: number, due: string, idle: string) {
     if (got === 0)
@@ -409,6 +426,8 @@ export default function PessoaReceber() {
     setRAmount("");
     setRDesc("");
     setRLink(null);
+    setPickOpen(false);
+    setPickFuture(false);
     setRDate(formatDateBR(todayISO()));
     setError("");
   }
@@ -416,6 +435,7 @@ export default function PessoaReceber() {
   function openNew() {
     resetForm();
     setPayFor(null);
+    setTotMonth(null);
     setRAcc(activeAccounts[0]?.id ?? "");
     setMode("new");
   }
@@ -423,6 +443,7 @@ export default function PessoaReceber() {
   function openNewFor(r: Rec) {
     resetForm();
     setPayFor(null);
+    setTotMonth(null);
     const k = keyOfRec(r);
     const rest = r.owed_cents - r.received_cents;
     setRAcc(activeAccounts[0]?.id ?? "");
@@ -436,6 +457,9 @@ export default function PessoaReceber() {
   function edit(r: Rc) {
     setFormAt(null);
     setPayFor(null);
+    setTotMonth(null);
+    setPickOpen(false);
+    setPickFuture(false);
     setMode(r.id);
     setRAcc(r.account_id);
     setRAmount(centsToInput(r.amount_cents));
@@ -445,13 +469,17 @@ export default function PessoaReceber() {
     setError("");
   }
 
-  function pickLink(r: Rec) {
-    const k = keyOfRec(r);
-    if (rLink === k) return setRLink(null);
-    setRLink(k);
+  function chooseItem(r: Rec | null) {
+    if (r === null) {
+      setRLink(null);
+      setPickOpen(false);
+      return;
+    }
+    setRLink(keyOfRec(r));
     const rest = r.owed_cents - r.received_cents;
     if (!rAmount.trim() && rest > 0) setRAmount(centsToInput(rest));
     if (!rDesc.trim()) setRDesc(r.title);
+    setPickOpen(false);
   }
 
   async function save() {
@@ -515,9 +543,54 @@ export default function PessoaReceber() {
     else load();
   }
 
+  // ---------- recebimento total do mês ----------
+  function pendingOf(month: string) {
+    return recs.filter(
+      (r) => r.due_month === month && r.owed_cents > r.received_cents,
+    );
+  }
+
+  function openTotal(month: string) {
+    resetForm();
+    setPayFor(null);
+    setError("");
+    setTAcc(activeAccounts[0]?.id ?? "");
+    setTDate(formatDateBR(todayISO()));
+    setTotMonth(month);
+  }
+
+  async function saveTotal() {
+    if (!totMonth) return;
+    setError("");
+    if (!tAcc) return setError("Escolha a conta que recebeu.");
+    const iso = parseDateBR(tDate);
+    if (!iso) return setError("Data inválida. Use DD/MM/AAAA.");
+    const list = pendingOf(totMonth);
+    if (list.length === 0) return setError("Não há nada pendente neste mês.");
+
+    const rows = list.map((r) => ({
+      person_id: id,
+      account_id: tAcc,
+      amount_cents: r.owed_cents - r.received_cents,
+      date: iso,
+      description: r.title,
+      card_id: r.source === "card" ? r.source_id : null,
+      invoice_month: r.source === "card" ? r.due_month : null,
+      shared_item_id: r.source === "shared" ? r.source_id : null,
+      loan_installment_id: r.source === "loan" ? r.source_id : null,
+    }));
+
+    // um único insert: todos entram ou nenhum
+    const { error } = await supabase.from("person_receipts").insert(rows);
+    if (error) return setError(friendlyError(error));
+    setTotMonth(null);
+    load();
+  }
+
   // ---------- pagamento a ela ----------
   function openPay(p: Pay) {
     resetForm();
+    setTotMonth(null);
     setError("");
     setXAcc(activeAccounts[0]?.id ?? "");
     setXAmount(centsToInput(Math.max(p.owed_cents - p.paid_cents, 0)));
@@ -563,51 +636,6 @@ export default function PessoaReceber() {
       .eq("id", p.id);
     if (error) setError(friendlyError(error));
     else load();
-  }
-
-  // itens pendentes do mês (usa todos, independente do filtro da tela)
-  function pendingOf(month: string) {
-    return recs.filter(
-      (r) => r.due_month === month && r.owed_cents > r.received_cents,
-    );
-  }
-
-  function openTotal(month: string) {
-    resetForm();
-    setPayFor(null);
-    setError("");
-    setTAcc(activeAccounts[0]?.id ?? "");
-    setTDate(formatDateBR(todayISO()));
-    setTotMonth(month);
-  }
-
-  async function saveTotal() {
-    if (!totMonth) return;
-    setError("");
-    if (!tAcc) return setError("Escolha a conta que recebeu.");
-    const iso = parseDateBR(tDate);
-    if (!iso) return setError("Data inválida. Use DD/MM/AAAA.");
-    const pending = pendingOf(totMonth);
-    if (pending.length === 0)
-      return setError("Não há nada pendente neste mês.");
-
-    const rows = pending.map((r) => ({
-      person_id: id,
-      account_id: tAcc,
-      amount_cents: r.owed_cents - r.received_cents,
-      date: iso,
-      description: r.title,
-      card_id: r.source === "card" ? r.source_id : null,
-      invoice_month: r.source === "card" ? r.due_month : null,
-      shared_item_id: r.source === "shared" ? r.source_id : null,
-      loan_installment_id: r.source === "loan" ? r.source_id : null,
-    }));
-
-    // um único insert: todos entram ou nenhum
-    const { error } = await supabase.from("person_receipts").insert(rows);
-    if (error) return setError(friendlyError(error));
-    setTotMonth(null);
-    load();
   }
 
   if (!loaded) {
@@ -656,22 +684,130 @@ export default function PessoaReceber() {
       )}
 
       <Muted>Refere-se a qual item? (opcional)</Muted>
-      {options.length === 0 ? (
-        <Muted>Nenhum item pendente desta pessoa.</Muted>
-      ) : (
-        <View style={wrap}>
-          {options.map((r) => (
-            <Chip
-              key={keyOfRec(r)}
-              label={`${SOURCE_LABEL[r.source]} · ${r.title} · ${monthLabel(r.due_month)} · falta ${formatCents(
-                Math.max(r.owed_cents - r.received_cents, 0),
-              )}`}
-              selected={rLink === keyOfRec(r)}
-              onPress={() => pickLink(r)}
-            />
-          ))}
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => setPickOpen((v) => !v)}
+        style={({ pressed }) => ({
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          borderWidth: 1,
+          borderColor: t.border,
+          borderRadius: 8,
+          padding: 12,
+          backgroundColor: pressed ? t.border : "transparent",
+        })}
+      >
+        <Text
+          style={{ flex: 1, color: rLink ? t.text : t.textMuted, fontSize: 15 }}
+          numberOfLines={2}
+        >
+          {selectedRec
+            ? `${SOURCE_LABEL[selectedRec.source]} · ${selectedRec.title} · ${monthLabel(selectedRec.due_month)}`
+            : rLink
+              ? "Item vinculado (já quitado ou arquivado)"
+              : "Escolher item (opcional)"}
+        </Text>
+        <Ionicons
+          name={pickOpen ? "chevron-up" : "chevron-down"}
+          size={18}
+          color={t.textMuted}
+        />
+      </Pressable>
+
+      {pickOpen ? (
+        <View
+          style={{
+            borderWidth: 1,
+            borderColor: t.border,
+            borderRadius: 8,
+            overflow: "hidden",
+          }}
+        >
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => chooseItem(null)}
+            style={({ pressed }) => ({
+              padding: 12,
+              backgroundColor: pressed ? t.border : "transparent",
+            })}
+          >
+            <Text
+              style={{
+                color: !rLink ? t.primary : t.text,
+                fontWeight: !rLink ? "700" : "500",
+              }}
+            >
+              Sem item
+            </Text>
+          </Pressable>
+          {pickList.length === 0 ? (
+            <View
+              style={{
+                padding: 12,
+                borderTopWidth: 1,
+                borderTopColor: t.border,
+              }}
+            >
+              <Muted>Nenhum item pendente até este mês.</Muted>
+            </View>
+          ) : null}
+          {pickList.map((r) => {
+            const k = keyOfRec(r);
+            const on = rLink === k;
+            const rest = Math.max(r.owed_cents - r.received_cents, 0);
+            return (
+              <Pressable
+                key={k}
+                accessibilityRole="button"
+                onPress={() => chooseItem(r)}
+                style={({ pressed }) => ({
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 8,
+                  padding: 12,
+                  borderTopWidth: 1,
+                  borderTopColor: t.border,
+                  backgroundColor: pressed ? t.border : "transparent",
+                })}
+              >
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text
+                    style={{
+                      color: on ? t.primary : t.text,
+                      fontWeight: "600",
+                    }}
+                  >
+                    {r.title}
+                  </Text>
+                  <Muted>
+                    {SOURCE_LABEL[r.source]} · {monthLabel(r.due_month)}
+                  </Muted>
+                </View>
+                <Text style={{ color: t.text, fontWeight: "700" }}>
+                  {formatCents(rest)}
+                </Text>
+              </Pressable>
+            );
+          })}
+          {!pickFuture && hiddenFuture > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setPickFuture(true)}
+              style={({ pressed }) => ({
+                padding: 12,
+                borderTopWidth: 1,
+                borderTopColor: t.border,
+                backgroundColor: pressed ? t.border : "transparent",
+              })}
+            >
+              <Text style={{ color: t.primary, fontWeight: "600" }}>
+                Mostrar meses futuros ({hiddenFuture})
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
-      )}
+      ) : null}
 
       <Field
         label="Valor (R$)"
@@ -680,9 +816,7 @@ export default function PessoaReceber() {
         placeholder="0,00"
         keyboardType="numbers-and-punctuation"
       />
-
       <DateField label="Data" value={rDate} onChange={setRDate} />
-
       <Field
         label="Descrição (opcional)"
         value={rDesc}
@@ -1023,7 +1157,9 @@ export default function PessoaReceber() {
       ) : (
         <Btn label="+ Registrar recebimento" onPress={openNew} />
       )}
-      {mode === null && payFor === null ? <ErrorText message={error} /> : null}
+      {mode === null && payFor === null && totMonth === null ? (
+        <ErrorText message={error} />
+      ) : null}
 
       <View style={wrap}>
         <Chip
@@ -1132,13 +1268,11 @@ export default function PessoaReceber() {
                           ))}
                         </View>
                       )}
-
                       <DateField
                         label="Data"
                         value={tDate}
                         onChange={setTDate}
                       />
-
                       <Muted>
                         Recebimento não é receita: o dinheiro entra na conta,
                         mas a despesa já foi contada antes.
@@ -1280,9 +1414,7 @@ export default function PessoaReceber() {
                       onChangeText={setXAmount}
                       keyboardType="numbers-and-punctuation"
                     />
-
                     <DateField label="Data" value={xDate} onChange={setXDate} />
-
                     <Field
                       label="Descrição (opcional)"
                       value={xDesc}
