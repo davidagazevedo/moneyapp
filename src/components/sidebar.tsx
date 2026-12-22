@@ -11,23 +11,8 @@ type IconName = ComponentProps<typeof Ionicons>["name"];
 type Item = { label: string; icon: IconName; href: string };
 type Group = { label: string; icon: IconName; children: Item[] };
 
-const TOP: Item[] = [
+const FIRST: Item[] = [
   { label: "Painel", icon: "home-outline", href: "/painel" },
-  { label: "Planejamento", icon: "calendar-outline", href: "/planejamento" },
-  { label: "Simulação", icon: "analytics-outline", href: "/simulacao" },
-  { label: "Projetos", icon: "bulb-outline", href: "/projetos" },
-  { label: "Reservas", icon: "trending-up-outline", href: "/reservas" },
-  { label: "A receber", icon: "cash-outline", href: "/receber" },
-  {
-    label: "Despesas compartilhadas",
-    icon: "people-circle-outline",
-    href: "/compartilhadas",
-  },
-  {
-    label: "Empréstimos",
-    icon: "swap-horizontal-outline",
-    href: "/emprestimos",
-  },
 ];
 
 const CADASTROS: Group = {
@@ -46,6 +31,24 @@ const CADASTROS: Group = {
   ],
 };
 
+const REST: Item[] = [
+  {
+    label: "Despesas compartilhadas",
+    icon: "people-circle-outline",
+    href: "/compartilhadas",
+  },
+  { label: "A receber", icon: "cash-outline", href: "/receber" },
+  {
+    label: "Empréstimos",
+    icon: "swap-horizontal-outline",
+    href: "/emprestimos",
+  },
+  { label: "Planejamento", icon: "calendar-outline", href: "/planejamento" },
+  { label: "Reservas", icon: "trending-up-outline", href: "/reservas" },
+  { label: "Projetos", icon: "bulb-outline", href: "/projetos" },
+  { label: "Simulação", icon: "analytics-outline", href: "/simulacao" },
+];
+
 const BOTTOM: Item[] = [
   { label: "Perfil", icon: "person-circle-outline", href: "/perfil" },
 ];
@@ -56,7 +59,7 @@ export function pageTitle(pathname: string): string {
   if (pathname.startsWith("/projetos/")) return "Projeto";
   if (pathname.startsWith("/simulacao/")) return "Cenário";
   if (pathname.startsWith("/receber/")) return "Pessoa";
-  const all: Item[] = [...TOP, ...CADASTROS.children, ...BOTTOM];
+  const all: Item[] = [...FIRST, ...REST, ...CADASTROS.children, ...BOTTOM];
   return all.find((i) => i.href === pathname)?.label ?? "MoneyApp";
 }
 
@@ -190,7 +193,13 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
     [cards],
   );
 
-  const main: (Item | Group)[] = [...TOP, accountsGroup, cardsGroup, CADASTROS];
+  const main: (Item | Group)[] = [
+    ...FIRST,
+    CADASTROS,
+    accountsGroup,
+    cardsGroup,
+    ...REST,
+  ];
 
   function go(href: string) {
     router.push(href as Href);
