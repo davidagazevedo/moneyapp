@@ -1,30 +1,31 @@
 import { ActionSheet, SheetState, TapRow } from "@/components/actions";
+import { DateField } from "@/components/date-field";
 import { MonthNav } from "@/components/month-nav";
 import {
-    Btn,
-    Card,
-    Chip,
-    confirmAction,
-    ErrorText,
-    Field,
-    Muted,
-    Screen,
-    Title,
+  Btn,
+  Card,
+  Chip,
+  confirmAction,
+  ErrorText,
+  Field,
+  Muted,
+  Screen,
+  Title,
 } from "@/components/ui";
 import { buildSplit } from "@/split";
 import { useTheme } from "@/theme";
 import {
-    centsToInput,
-    defaultDateFor,
-    formatCents,
-    formatDateBR,
-    friendlyError,
-    monthLabel,
-    monthStartISO,
-    nextMonthStart,
-    parseDateBR,
-    parseMoneyToCents,
-    todayISO,
+  centsToInput,
+  defaultDateFor,
+  formatCents,
+  formatDateBR,
+  friendlyError,
+  monthLabel,
+  monthStartISO,
+  nextMonthStart,
+  parseDateBR,
+  parseMoneyToCents,
+  todayISO,
 } from "@/utils";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
@@ -492,12 +493,9 @@ export default function Compartilhadas() {
         {iForm.id === null ? "Nova cobrança" : "Editar cobrança"} ·{" "}
         {billMap.get(iForm.billId)?.name ?? ""}
       </Title>
-      <Field
-        label="Vencimento (DD/MM/AAAA)"
-        value={iDue}
-        onChangeText={setIDue}
-        keyboardType="numbers-and-punctuation"
-      />
+
+      <DateField label="Vencimento" value={iDue} onChange={setIDue} />
+
       <Field
         label="Valor total da conta (R$)"
         value={iTotal}
@@ -630,12 +628,9 @@ export default function Compartilhadas() {
         onChangeText={setRAmount}
         keyboardType="numbers-and-punctuation"
       />
-      <Field
-        label="Data (DD/MM/AAAA)"
-        value={rDate}
-        onChangeText={setRDate}
-        keyboardType="numbers-and-punctuation"
-      />
+
+      <DateField label="Data" value={rDate} onChange={setRDate} />
+
       <Field
         label="Descrição (opcional)"
         value={rDesc}

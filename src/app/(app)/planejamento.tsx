@@ -1,4 +1,5 @@
 import { ActionSheet, SheetState, TapRow } from "@/components/actions";
+import { DateField } from "@/components/date-field";
 import { MonthNav } from "@/components/month-nav";
 import { ReceberMes } from "@/components/receber-mes";
 import {
@@ -459,13 +460,9 @@ export default function Planejamento() {
         placeholder="0,00"
         keyboardType="numbers-and-punctuation"
       />
-      <Field
-        label="Data prevista (DD/MM/AAAA)"
-        value={date}
-        onChangeText={setDate}
-        placeholder="05/01/2027"
-        keyboardType="numbers-and-punctuation"
-      />
+
+      <DateField label="Data prevista" value={date} onChange={setDate} />
+
       {mode === "new" ? (
         <>
           <Field

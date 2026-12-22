@@ -1,25 +1,26 @@
 import { ActionSheet, SheetState, TapRow } from "@/components/actions";
+import { DateField } from "@/components/date-field";
 import {
-    Btn,
-    Card,
-    Chip,
-    confirmAction,
-    ErrorText,
-    Field,
-    Muted,
-    Screen,
-    Title,
+  Btn,
+  Card,
+  Chip,
+  confirmAction,
+  ErrorText,
+  Field,
+  Muted,
+  Screen,
+  Title,
 } from "@/components/ui";
 import { useTheme } from "@/theme";
 import {
-    addMonthsKeepDay,
-    centsToInput,
-    formatCents,
-    formatDateBR,
-    friendlyError,
-    parseDateBR,
-    parseMoneyToCents,
-    todayISO,
+  addMonthsKeepDay,
+  centsToInput,
+  formatCents,
+  formatDateBR,
+  friendlyError,
+  parseDateBR,
+  parseMoneyToCents,
+  todayISO,
 } from "@/utils";
 import { useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -532,18 +533,18 @@ export default function Emprestimos() {
           />
         </>
       ) : null}
-      <Field
-        label="Data do empréstimo (DD/MM/AAAA)"
+
+      <DateField
+        label="Data do empréstimo"
         value={lStart}
-        onChangeText={setLStart}
-        keyboardType="numbers-and-punctuation"
+        onChange={setLStart}
       />
+
       {lMode === "new" ? (
-        <Field
-          label="Primeiro vencimento (DD/MM/AAAA)"
+        <DateField
+          label="Primeiro vencimento"
           value={lFirst}
-          onChangeText={setLFirst}
-          keyboardType="numbers-and-punctuation"
+          onChange={setLFirst}
         />
       ) : null}
       {preview ? <Muted>{preview}</Muted> : null}
@@ -872,12 +873,9 @@ export default function Emprestimos() {
                       onChangeText={setSAmount}
                       keyboardType="numbers-and-punctuation"
                     />
-                    <Field
-                      label="Data (DD/MM/AAAA)"
-                      value={sDate}
-                      onChangeText={setSDate}
-                      keyboardType="numbers-and-punctuation"
-                    />
+
+                    <DateField label="Data" value={sDate} onChange={setSDate} />
+
                     <Field
                       label="Descrição (opcional)"
                       value={sDesc}
@@ -915,12 +913,16 @@ export default function Emprestimos() {
                     <Title>
                       {panel.instId ? "Editar parcela" : "Nova parcela"}
                     </Title>
+
                     <Field
                       label="Vencimento (DD/MM/AAAA)"
                       value={xDue}
                       onChangeText={setXDue}
                       keyboardType="numbers-and-punctuation"
                     />
+
+                    <DateField label="Data" value={tDate} onChange={setTDate} />
+
                     <Field
                       label="Valor (R$)"
                       value={xAmount}

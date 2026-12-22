@@ -1,24 +1,25 @@
+import { DateField } from "@/components/date-field";
 import {
-    Btn,
-    Card,
-    Chip,
-    confirmAction,
-    ErrorText,
-    Field,
-    Muted,
-    Screen,
-    Title,
+  Btn,
+  Card,
+  Chip,
+  confirmAction,
+  ErrorText,
+  Field,
+  Muted,
+  Screen,
+  Title,
 } from "@/components/ui";
 import { useTheme } from "@/theme";
 import {
-    addMonthsKeepDay,
-    centsToInput,
-    formatCents,
-    formatDateBR,
-    friendlyError,
-    parseDateBR,
-    parseMoneyToCents,
-    todayISO,
+  addMonthsKeepDay,
+  centsToInput,
+  formatCents,
+  formatDateBR,
+  friendlyError,
+  parseDateBR,
+  parseMoneyToCents,
+  todayISO,
 } from "@/utils";
 import { Href, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -402,13 +403,9 @@ export default function ProjetoDetalhe() {
         placeholder="0,00"
         keyboardType="numbers-and-punctuation"
       />
-      <Field
-        label="Data prevista (DD/MM/AAAA)"
-        value={iDate}
-        onChangeText={setIDate}
-        placeholder="05/03/2027"
-        keyboardType="numbers-and-punctuation"
-      />
+
+      <DateField label="Data prevista" value={iDate} onChange={setIDate} />
+
       {mode === "new" ? (
         <>
           <Field

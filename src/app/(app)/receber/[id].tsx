@@ -1,4 +1,5 @@
 import { ActionSheet, SheetState, TapRow } from "@/components/actions";
+import { DateField } from "@/components/date-field";
 import {
   Btn,
   Card,
@@ -679,12 +680,9 @@ export default function PessoaReceber() {
         placeholder="0,00"
         keyboardType="numbers-and-punctuation"
       />
-      <Field
-        label="Data (DD/MM/AAAA)"
-        value={rDate}
-        onChangeText={setRDate}
-        keyboardType="numbers-and-punctuation"
-      />
+
+      <DateField label="Data" value={rDate} onChange={setRDate} />
+
       <Field
         label="Descrição (opcional)"
         value={rDesc}
@@ -1134,12 +1132,13 @@ export default function PessoaReceber() {
                           ))}
                         </View>
                       )}
-                      <Field
-                        label="Data (DD/MM/AAAA)"
+
+                      <DateField
+                        label="Data"
                         value={tDate}
-                        onChangeText={setTDate}
-                        keyboardType="numbers-and-punctuation"
+                        onChange={setTDate}
                       />
+
                       <Muted>
                         Recebimento não é receita: o dinheiro entra na conta,
                         mas a despesa já foi contada antes.
@@ -1281,12 +1280,9 @@ export default function PessoaReceber() {
                       onChangeText={setXAmount}
                       keyboardType="numbers-and-punctuation"
                     />
-                    <Field
-                      label="Data (DD/MM/AAAA)"
-                      value={xDate}
-                      onChangeText={setXDate}
-                      keyboardType="numbers-and-punctuation"
-                    />
+
+                    <DateField label="Data" value={xDate} onChange={setXDate} />
+
                     <Field
                       label="Descrição (opcional)"
                       value={xDesc}

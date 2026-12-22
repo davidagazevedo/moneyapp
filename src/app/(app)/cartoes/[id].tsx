@@ -112,8 +112,17 @@ type Built = {
   own: number;
   error?: string;
 };
+type Day = { date: string; rows: Inst[]; creds: Credit[] };
 
 const wrap = { flexDirection: "row", flexWrap: "wrap", gap: 8 } as const;
+const BLUE = "#3B82F6";
+
+function weekday(iso: string): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(y, m - 1, d)
+    .toLocaleDateString("pt-BR", { weekday: "short" })
+    .replace(".", "");
+}
 
 // Mesma regra do banco: fechamento no dia ou depois vai para a fatura seguinte
 function firstDueMonth(card: CardRow, iso: string): string {
@@ -143,6 +152,7 @@ export default function CartaoDetalhe() {
   const [cats, setCats] = useState<Cat[]>([]);
   const [error, setError] = useState("");
   const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [openDays, setOpenDays] = useState<Record<string, boolean>>({});
   const [openPerson, setOpenPerson] = useState<Record<string, boolean>>({});
   const [panel, setPanel] = useState<Panel>(null);
   const [sheet, setSheet] = useState<SheetState>(null);
@@ -181,6 +191,7 @@ export default function CartaoDetalhe() {
     setPanel(null);
     setSheet(null);
     setOpen({});
+    setOpenDays({});
     setOpenPerson({});
     setError("");
   }, [id]);
@@ -360,6 +371,12 @@ export default function CartaoDetalhe() {
         c.type_id === typeId && c.name === "Fatura de cartão" && !c.archived,
     )?.id ?? null;
 
+  // abre a fatura e o dia indicados
+  function reveal(month: string, date: string) {
+    setOpen((o) => ({ ...o, [month]: true }));
+    setOpenDays((d) => ({ ...d, [`${month}|${date}`]: true }));
+  }
+
   // ---------- rateio ----------
   function buildShares(): Built {
     const total = parseMoneyToCents(pTotal);
@@ -458,6 +475,8 @@ export default function CartaoDetalhe() {
     );
     setPSplit("custom");
     setPIncludeMe(true);
+    const row = instMap.get(anchor);
+    if (row) reveal(row.due_month, p.purchase_date);
     setPanel({ kind: "purchase", id: p.id, anchor });
   }
 
@@ -488,6 +507,7 @@ export default function CartaoDetalhe() {
     const built = buildShares();
     if (built.error) return setError(built.error);
 
+    const firstMonth = pTouched ? pFirst : firstDueMonth(card, iso);
     const { error } = await supabase.rpc("save_card_purchase", {
       p_id: panel.id === "new" ? null : panel.id,
       p_card: card.id,
@@ -497,11 +517,12 @@ export default function CartaoDetalhe() {
       p_description: pDesc.trim(),
       p_total: cents,
       p_installments: n,
-      p_first_due_month: pTouched ? pFirst : firstDueMonth(card, iso),
+      p_first_due_month: firstMonth,
       p_shares: built.shares,
     });
     if (error) return setError(friendlyError(error));
     setPanel(null);
+    reveal(firstMonth, iso);
     load();
   }
 
@@ -539,6 +560,7 @@ export default function CartaoDetalhe() {
     setCCat(c.category_id);
     setCFirst(c.invoice_month);
     setCTouched(true);
+    reveal(c.invoice_month, c.credit_date);
     setPanel({ kind: "credit", id: c.id, anchor });
   }
 
@@ -561,12 +583,13 @@ export default function CartaoDetalhe() {
       );
     const iso = parseDateBR(cDate);
     if (!iso) return setError("Data inválida. Use DD/MM/AAAA.");
+    const month = cTouched ? cFirst : firstDueMonth(card, iso);
     const payload = {
       credit_date: iso,
       description: cDesc.trim(),
       category_id: cCat,
       amount_cents: cents,
-      invoice_month: cTouched ? cFirst : firstDueMonth(card, iso),
+      invoice_month: month,
     };
     const { error } =
       panel.id === "new"
@@ -579,6 +602,7 @@ export default function CartaoDetalhe() {
             .eq("id", panel.id);
     if (error) return setError(friendlyError(error));
     setPanel(null);
+    reveal(month, iso);
     load();
   }
 
@@ -1083,8 +1107,9 @@ export default function CartaoDetalhe() {
           </Muted>
         ) : null}
         <Muted>
-          As faturas são agrupadas pelo mês de vencimento. Os totais já
-          descontam os créditos.
+          As faturas são agrupadas pelo mês de vencimento e os totais já
+          descontam os créditos. Fatura quitada fica em cinza; o mês atual tem
+          borda azul.
         </Muted>
       </Card>
 
@@ -1112,13 +1137,54 @@ export default function CartaoDetalhe() {
         const isOpen = open[inv.due_month] ?? inv.due_month === nextKey;
         const st = statusOf(inv);
         const remaining = inv.total_cents - inv.paid_cents;
+        const settled = inv.paid_cents > 0 && remaining <= 0;
+        const isCurrent = inv.due_month === curMonth;
         const rows = inst.filter((i) => i.due_month === inv.due_month);
         const creds = credits.filter((c) => c.invoice_month === inv.due_month);
         const pays = payments.filter((p) => p.invoice_month === inv.due_month);
         const pInv = personInvs.filter((x) => x.due_month === inv.due_month);
         const owedTotal = pInv.reduce((s, x) => s + x.owed_cents, 0);
+
+        // agrupa por dia (data da compra ou do crédito), mais recente primeiro
+        const dayMap = new Map<string, Day>();
+        for (const r of rows) {
+          const d = dayMap.get(r.purchase_date) ?? {
+            date: r.purchase_date,
+            rows: [],
+            creds: [],
+          };
+          d.rows.push(r);
+          dayMap.set(r.purchase_date, d);
+        }
+        for (const c of creds) {
+          const d = dayMap.get(c.credit_date) ?? {
+            date: c.credit_date,
+            rows: [],
+            creds: [],
+          };
+          d.creds.push(c);
+          dayMap.set(c.credit_date, d);
+        }
+        const days = [...dayMap.values()].sort((a, b) =>
+          a.date < b.date ? 1 : -1,
+        );
+
         return (
-          <Card key={inv.due_month}>
+          <View
+            key={inv.due_month}
+            style={{
+              backgroundColor: settled
+                ? t.border + "55"
+                : isCurrent
+                  ? BLUE + "14"
+                  : t.card,
+              borderRadius: 12,
+              padding: 16,
+              gap: 12,
+              borderWidth: isCurrent ? 2 : 1,
+              borderColor: isCurrent ? BLUE : t.border,
+            }}
+          >
             <Pressable
               onPress={() =>
                 setOpen((o) => ({ ...o, [inv.due_month]: !isOpen }))
@@ -1127,11 +1193,22 @@ export default function CartaoDetalhe() {
             >
               <View style={{ flex: 1, gap: 2 }}>
                 <Text
-                  style={{ color: t.text, fontWeight: "700", fontSize: 16 }}
+                  style={{
+                    color: settled ? t.textMuted : t.text,
+                    fontWeight: "700",
+                    fontSize: 16,
+                  }}
                 >
                   {monthLabel(inv.due_month)}
                   {inv.due_month === nextKey ? " · próxima fatura" : ""}
                 </Text>
+                {isCurrent ? (
+                  <Text
+                    style={{ color: BLUE, fontSize: 13, fontWeight: "700" }}
+                  >
+                    Mês atual
+                  </Text>
+                ) : null}
                 <Muted>
                   Fecha {formatDateBR(inv.closing_date).slice(0, 5)} · vence{" "}
                   {formatDateBR(inv.due_date)}
@@ -1152,7 +1229,11 @@ export default function CartaoDetalhe() {
               <View style={{ alignItems: "flex-end", gap: 2 }}>
                 <Text
                   style={{
-                    color: inv.total_cents < 0 ? t.success : t.text,
+                    color: settled
+                      ? t.textMuted
+                      : inv.total_cents < 0
+                        ? t.success
+                        : t.text,
                     fontWeight: "700",
                   }}
                 >
@@ -1288,159 +1369,230 @@ export default function CartaoDetalhe() {
                   </View>
                 ) : null}
 
-                {rows.length === 0 ? (
-                  <Muted>Nenhuma parcela nesta fatura.</Muted>
+                {days.length === 0 ? (
+                  <Muted>Nenhum movimento nesta fatura.</Muted>
                 ) : null}
-                {rows.map((r) => {
-                  const key = `${r.purchase_id}-${r.number}`;
-                  if (panel?.kind === "purchase" && panel.anchor === key)
-                    return <View key={key}>{purchaseForm}</View>;
-                  const parts = instShares.filter(
-                    (s) =>
-                      s.purchase_id === r.purchase_id && s.number === r.number,
+                {days.map((d) => {
+                  const dk = `${inv.due_month}|${d.date}`;
+                  const dayOpen = openDays[dk] ?? false;
+                  const debits = d.rows.reduce((s, r) => s + r.amount_cents, 0);
+                  const credTotal = d.creds.reduce(
+                    (s, c) => s + c.amount_cents,
+                    0,
                   );
-                  const partsText = parts
-                    .map(
-                      (s) =>
-                        `${peopleMap.get(s.person_id ?? "") ?? "pessoa"} ${formatCents(s.amount_cents)}`,
-                    )
-                    .join(" · ");
                   return (
-                    <TapRow
-                      key={key}
-                      onPress={() =>
-                        setSheet({
-                          title: r.description,
-                          subtitle: `${formatDateBR(r.purchase_date)} · parcela ${r.number}/${r.installments}${
-                            parts.length > 0 ? " · rateada" : ""
-                          }`,
-                          amount: formatCents(r.amount_cents),
-                          actions: [
-                            {
-                              label: "Editar compra",
-                              icon: "create-outline",
-                              onPress: () => editPurchase(r.purchase_id, key),
-                            },
-                            {
-                              label: "Excluir compra",
-                              icon: "trash-outline",
-                              danger: true,
-                              onPress: () => removePurchase(r.purchase_id),
-                            },
-                          ],
-                        })
-                      }
+                    <View
+                      key={dk}
+                      style={{ borderTopWidth: 1, borderTopColor: t.border }}
                     >
-                      <View
-                        style={{
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() =>
+                          setOpenDays((o) => ({ ...o, [dk]: !dayOpen }))
+                        }
+                        style={({ pressed }) => ({
                           flexDirection: "row",
-                          justifyContent: "space-between",
-                          gap: 12,
-                        }}
+                          alignItems: "center",
+                          gap: 8,
+                          paddingVertical: 10,
+                          backgroundColor: pressed ? t.border : "transparent",
+                        })}
                       >
                         <View style={{ flex: 1, gap: 2 }}>
-                          <Text style={{ color: t.text, fontWeight: "600" }}>
-                            {r.description}
-                          </Text>
-                          <Muted>
-                            {formatDateBR(r.purchase_date).slice(0, 5)} ·
-                            parcela {r.number}/{r.installments}
-                            {r.category_id
-                              ? ` · ${catMap.get(r.category_id)?.name ?? ""}`
-                              : ""}
-                          </Muted>
-                          {parts.length > 0 ? (
-                            <Muted>
-                              Rateio: {partsText} · sua parte{" "}
-                              {formatCents(
-                                r.amount_cents - r.person_amount_cents,
-                              )}
-                            </Muted>
-                          ) : null}
-                        </View>
-                        <Text style={{ color: t.text, fontWeight: "600" }}>
-                          {formatCents(r.amount_cents)}
-                        </Text>
-                      </View>
-                    </TapRow>
-                  );
-                })}
-
-                {creds.length > 0 ? (
-                  <View
-                    style={{
-                      gap: 8,
-                      borderTopWidth: 1,
-                      borderTopColor: t.border,
-                      paddingTop: 10,
-                    }}
-                  >
-                    <Text style={{ color: t.text, fontWeight: "700" }}>
-                      Créditos e estornos
-                    </Text>
-                    {creds.map((c) => {
-                      const key = `c-${c.id}`;
-                      if (panel?.kind === "credit" && panel.anchor === key)
-                        return <View key={key}>{creditForm}</View>;
-                      return (
-                        <TapRow
-                          key={key}
-                          onPress={() =>
-                            setSheet({
-                              title: c.description,
-                              subtitle: `${formatDateBR(c.credit_date)} · abate a fatura${
-                                c.category_id
-                                  ? ` · ${catMap.get(c.category_id)?.name ?? ""}`
-                                  : ""
-                              }`,
-                              amount: `− ${formatCents(c.amount_cents)}`,
-                              actions: [
-                                {
-                                  label: "Editar crédito",
-                                  icon: "create-outline",
-                                  onPress: () => editCredit(c.id, key),
-                                },
-                                {
-                                  label: "Excluir crédito",
-                                  icon: "trash-outline",
-                                  danger: true,
-                                  onPress: () => removeCredit(c.id),
-                                },
-                              ],
-                            })
-                          }
-                        >
-                          <View
+                          <Text
                             style={{
-                              flexDirection: "row",
-                              justifyContent: "space-between",
-                              gap: 12,
+                              color: t.text,
+                              fontWeight: "700",
+                              fontSize: 16,
                             }}
                           >
-                            <View style={{ flex: 1, gap: 2 }}>
-                              <Text
-                                style={{ color: t.text, fontWeight: "600" }}
-                              >
-                                {c.description}
-                              </Text>
-                              <Muted>
-                                {formatDateBR(c.credit_date).slice(0, 5)}
-                                {c.category_id
-                                  ? ` · ${catMap.get(c.category_id)?.name ?? ""}`
-                                  : ""}
-                              </Muted>
-                            </View>
-                            <Text
-                              style={{ color: t.success, fontWeight: "700" }}
-                            >
-                              − {formatCents(c.amount_cents)}
+                            {formatDateBR(d.date).slice(0, 5)} ·{" "}
+                            {weekday(d.date)}
+                          </Text>
+                          <Text style={{ fontSize: 14 }}>
+                            <Text style={{ color: t.text, fontWeight: "600" }}>
+                              Débitos {formatCents(debits)}
                             </Text>
-                          </View>
-                        </TapRow>
-                      );
-                    })}
-                  </View>
-                ) : null}
+                            <Text style={{ color: t.textMuted }}> · </Text>
+                            <Text
+                              style={{ color: t.success, fontWeight: "600" }}
+                            >
+                              Créditos {formatCents(credTotal)}
+                            </Text>
+                          </Text>
+                        </View>
+                        <Ionicons
+                          name={dayOpen ? "chevron-up" : "chevron-down"}
+                          size={18}
+                          color={t.textMuted}
+                        />
+                      </Pressable>
+
+                      {dayOpen ? (
+                        <View style={{ paddingLeft: 8 }}>
+                          {d.rows.map((r) => {
+                            const key = `${r.purchase_id}-${r.number}`;
+                            if (
+                              panel?.kind === "purchase" &&
+                              panel.anchor === key
+                            )
+                              return <View key={key}>{purchaseForm}</View>;
+                            const parts = instShares.filter(
+                              (s) =>
+                                s.purchase_id === r.purchase_id &&
+                                s.number === r.number,
+                            );
+                            const partsText = parts
+                              .map(
+                                (s) =>
+                                  `${peopleMap.get(s.person_id ?? "") ?? "pessoa"} ${formatCents(s.amount_cents)}`,
+                              )
+                              .join(" · ");
+                            return (
+                              <TapRow
+                                key={key}
+                                onPress={() =>
+                                  setSheet({
+                                    title: r.description,
+                                    subtitle: `${formatDateBR(r.purchase_date)} · parcela ${r.number}/${r.installments}${
+                                      parts.length > 0 ? " · rateada" : ""
+                                    }`,
+                                    amount: formatCents(r.amount_cents),
+                                    actions: [
+                                      {
+                                        label: "Editar compra",
+                                        icon: "create-outline",
+                                        onPress: () =>
+                                          editPurchase(r.purchase_id, key),
+                                      },
+                                      {
+                                        label: "Excluir compra",
+                                        icon: "trash-outline",
+                                        danger: true,
+                                        onPress: () =>
+                                          removePurchase(r.purchase_id),
+                                      },
+                                    ],
+                                  })
+                                }
+                              >
+                                <View
+                                  style={{
+                                    flexDirection: "row",
+                                    justifyContent: "space-between",
+                                    gap: 12,
+                                  }}
+                                >
+                                  <View style={{ flex: 1, gap: 2 }}>
+                                    <Text
+                                      style={{
+                                        color: t.text,
+                                        fontWeight: "600",
+                                      }}
+                                    >
+                                      {r.description}
+                                    </Text>
+                                    <Muted>
+                                      Parcela {r.number}/{r.installments}
+                                      {r.category_id
+                                        ? ` · ${catMap.get(r.category_id)?.name ?? ""}`
+                                        : ""}
+                                    </Muted>
+                                    {parts.length > 0 ? (
+                                      <Muted>
+                                        Rateio: {partsText} · sua parte{" "}
+                                        {formatCents(
+                                          r.amount_cents -
+                                            r.person_amount_cents,
+                                        )}
+                                      </Muted>
+                                    ) : null}
+                                  </View>
+                                  <Text
+                                    style={{ color: t.text, fontWeight: "600" }}
+                                  >
+                                    {formatCents(r.amount_cents)}
+                                  </Text>
+                                </View>
+                              </TapRow>
+                            );
+                          })}
+
+                          {d.creds.map((c) => {
+                            const key = `c-${c.id}`;
+                            if (
+                              panel?.kind === "credit" &&
+                              panel.anchor === key
+                            )
+                              return <View key={key}>{creditForm}</View>;
+                            return (
+                              <TapRow
+                                key={key}
+                                onPress={() =>
+                                  setSheet({
+                                    title: c.description,
+                                    subtitle: `${formatDateBR(c.credit_date)} · abate a fatura${
+                                      c.category_id
+                                        ? ` · ${catMap.get(c.category_id)?.name ?? ""}`
+                                        : ""
+                                    }`,
+                                    amount: `− ${formatCents(c.amount_cents)}`,
+                                    actions: [
+                                      {
+                                        label: "Editar crédito",
+                                        icon: "create-outline",
+                                        onPress: () => editCredit(c.id, key),
+                                      },
+                                      {
+                                        label: "Excluir crédito",
+                                        icon: "trash-outline",
+                                        danger: true,
+                                        onPress: () => removeCredit(c.id),
+                                      },
+                                    ],
+                                  })
+                                }
+                              >
+                                <View
+                                  style={{
+                                    flexDirection: "row",
+                                    justifyContent: "space-between",
+                                    gap: 12,
+                                  }}
+                                >
+                                  <View style={{ flex: 1, gap: 2 }}>
+                                    <Text
+                                      style={{
+                                        color: t.text,
+                                        fontWeight: "600",
+                                      }}
+                                    >
+                                      {c.description}
+                                    </Text>
+                                    <Muted>
+                                      Crédito
+                                      {c.category_id
+                                        ? ` · ${catMap.get(c.category_id)?.name ?? ""}`
+                                        : ""}
+                                    </Muted>
+                                  </View>
+                                  <Text
+                                    style={{
+                                      color: t.success,
+                                      fontWeight: "700",
+                                    }}
+                                  >
+                                    − {formatCents(c.amount_cents)}
+                                  </Text>
+                                </View>
+                              </TapRow>
+                            );
+                          })}
+                        </View>
+                      ) : null}
+                    </View>
+                  );
+                })}
 
                 {pays.length > 0 ? (
                   <View
@@ -1503,7 +1655,7 @@ export default function CartaoDetalhe() {
                 ) : null}
               </View>
             ) : null}
-          </Card>
+          </View>
         );
       })}
 

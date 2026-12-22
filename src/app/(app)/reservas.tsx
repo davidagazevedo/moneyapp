@@ -1,4 +1,5 @@
 import { ActionSheet, SheetState, TapRow } from "@/components/actions";
+import { DateField } from "@/components/date-field";
 import {
   Btn,
   Card,
@@ -375,13 +376,13 @@ export default function Reservas() {
         placeholder="30.000,00"
         keyboardType="numbers-and-punctuation"
       />
-      <Field
-        label="Prazo da meta (DD/MM/AAAA, opcional)"
+
+      <DateField
+        label="Prazo da meta (opcional)"
         value={rGoalDate}
-        onChangeText={setRGoalDate}
-        placeholder="31/12/2028"
-        keyboardType="numbers-and-punctuation"
+        onChange={setRGoalDate}
       />
+
       <ErrorText message={error} />
       <Btn label="Salvar" onPress={saveReserve} />
       <Btn label="Cancelar" variant="outline" onPress={resetReserve} />
@@ -451,16 +452,13 @@ export default function Reservas() {
           placeholder="0,00"
           keyboardType="numbers-and-punctuation"
         />
-        <Field
-          label={
-            mode === "plan"
-              ? "Data do primeiro aporte (DD/MM/AAAA)"
-              : "Data (DD/MM/AAAA)"
-          }
+
+        <DateField
+          label={mode === "plan" ? "Data do primeiro aporte" : "Data"}
           value={mDate}
-          onChangeText={setMDate}
-          keyboardType="numbers-and-punctuation"
+          onChange={setMDate}
         />
+
         <Field
           label={mode === "plan" ? "Descrição" : "Descrição (opcional)"}
           value={mDesc}
