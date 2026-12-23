@@ -1,28 +1,43 @@
 import { ActionSheet, SheetState, TapRow } from "@/components/actions";
 import {
-    Btn,
-    Card,
-    confirmAction,
-    ErrorText,
-    Field,
-    Muted,
-    Screen,
-    Title,
+  Btn,
+  Card,
+  Chip,
+  confirmAction,
+  ErrorText,
+  Field,
+  Muted,
+  Screen,
+  Title,
 } from "@/components/ui";
 import { useTheme } from "@/theme";
 import { friendlyError } from "@/utils";
 import { useCallback, useEffect, useState } from "react";
-import { Text } from "react-native";
+import { Text, View } from "react-native";
 import { supabase } from "../../../../lib/supabase";
 
+type Kind = "person" | "company";
+type Role = "debtor" | "creditor" | "both";
 type Person = {
   id: string;
   name: string;
   email: string | null;
   archived: boolean;
+  kind: Kind;
+  role: Role;
 };
 
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+const KIND_LABEL: Record<Kind, string> = {
+  person: "Pessoa física",
+  company: "Pessoa jurídica",
+};
+const ROLE_LABEL: Record<Role, string> = {
+  debtor: "Me deve",
+  creditor: "Eu devo",
+  both: "Ambos",
+};
+const wrap = { flexDirection: "row", flexWrap: "wrap", gap: 8 } as const;
 
 export default function Pessoas() {
   const t = useTheme();
@@ -32,11 +47,13 @@ export default function Pessoas() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
+  const [kind, setKind] = useState<Kind>("person");
+  const [role, setRole] = useState<Role>("both");
 
   const load = useCallback(async () => {
     const { data, error } = await supabase
       .from("people")
-      .select("id,name,email,archived")
+      .select("id,name,email,archived,kind,role")
       .order("archived")
       .order("name");
     if (error) setError(friendlyError(error));
@@ -51,6 +68,8 @@ export default function Pessoas() {
     setEditingId(null);
     setName("");
     setEmail("");
+    setKind("person");
+    setRole("both");
     setError("");
   }
 
@@ -58,16 +77,23 @@ export default function Pessoas() {
     setEditingId(p.id);
     setName(p.name);
     setEmail(p.email ?? "");
+    setKind(p.kind);
+    setRole(p.role);
     setError("");
   }
 
   async function save() {
     setError("");
-    if (!name.trim()) return setError("Informe o nome da pessoa.");
+    if (!name.trim()) return setError("Informe o nome.");
     const mail = email.trim().toLowerCase();
     if (mail !== "" && !EMAIL_RE.test(mail))
       return setError("E-mail inválido.");
-    const payload = { name: name.trim(), email: mail === "" ? null : mail };
+    const payload = {
+      name: name.trim(),
+      email: mail === "" ? null : mail,
+      kind,
+      role,
+    };
     const { error } = editingId
       ? await supabase.from("people").update(payload).eq("id", editingId)
       : await supabase.from("people").insert(payload);
@@ -92,10 +118,14 @@ export default function Pessoas() {
     else load();
   }
 
+  function describe(p: Person) {
+    return `${KIND_LABEL[p.kind]} · ${ROLE_LABEL[p.role]}`;
+  }
+
   function openSheet(p: Person) {
     setSheet({
       title: p.name,
-      subtitle: `${p.email ?? "Sem e-mail"}${p.archived ? " · arquivada" : ""}`,
+      subtitle: `${describe(p)} · ${p.email ?? "sem e-mail"}${p.archived ? " · arquivada" : ""}`,
       actions: [
         { label: "Editar", icon: "create-outline", onPress: () => edit(p) },
         {
@@ -116,13 +146,53 @@ export default function Pessoas() {
   return (
     <Screen>
       <Card>
-        <Title>{editingId ? "Editar pessoa" : "Nova pessoa"}</Title>
+        <Title>{editingId ? "Editar cadastro" : "Novo cadastro"}</Title>
         <Field
           label="Nome"
           value={name}
           onChangeText={setName}
-          placeholder="Ex.: Maria"
+          placeholder="Ex.: Maria ou Banco Itaú"
         />
+
+        <Muted>Tipo</Muted>
+        <View style={wrap}>
+          <Chip
+            label="Pessoa física"
+            selected={kind === "person"}
+            onPress={() => setKind("person")}
+          />
+          <Chip
+            label="Pessoa jurídica"
+            selected={kind === "company"}
+            onPress={() => setKind("company")}
+          />
+        </View>
+
+        <Muted>Papel nos empréstimos</Muted>
+        <View style={wrap}>
+          <Chip
+            label="Me deve"
+            selected={role === "debtor"}
+            onPress={() => setRole("debtor")}
+          />
+          <Chip
+            label="Eu devo"
+            selected={role === "creditor"}
+            onPress={() => setRole("creditor")}
+          />
+          <Chip
+            label="Ambos"
+            selected={role === "both"}
+            onPress={() => setRole("both")}
+          />
+        </View>
+        <Muted>
+          "Me deve" aparece quando você empresta. "Eu devo" aparece quando você
+          pega emprestado, por exemplo de um banco. "Ambos" aparece nos dois
+          casos. O papel só filtra a lista dentro de Empréstimos: cartões,
+          despesas compartilhadas e recebimentos aceitam qualquer cadastro.
+        </Muted>
+
         <Field
           label="E-mail (opcional)"
           value={email}
@@ -138,7 +208,7 @@ export default function Pessoas() {
         </Muted>
         <ErrorText message={error} />
         <Btn
-          label={editingId ? "Salvar alterações" : "Criar pessoa"}
+          label={editingId ? "Salvar alterações" : "Criar cadastro"}
           onPress={save}
         />
         {editingId ? (
@@ -147,11 +217,9 @@ export default function Pessoas() {
       </Card>
 
       <Card>
-        <Title>Pessoas cadastradas</Title>
-        <Muted>Toque numa pessoa para ver as opções.</Muted>
-        {items.length === 0 ? (
-          <Muted>Nenhuma pessoa cadastrada ainda.</Muted>
-        ) : null}
+        <Title>Pessoas e empresas cadastradas</Title>
+        <Muted>Toque num cadastro para ver as opções.</Muted>
+        {items.length === 0 ? <Muted>Nenhum cadastro ainda.</Muted> : null}
         {items.map((p) => (
           <TapRow key={p.id} onPress={() => openSheet(p)}>
             <Text
@@ -164,7 +232,9 @@ export default function Pessoas() {
               {p.name}
               {p.archived ? " (arquivada)" : ""}
             </Text>
-            <Muted>{p.email ?? "Sem e-mail"}</Muted>
+            <Muted>
+              {describe(p)} · {p.email ?? "sem e-mail"}
+            </Muted>
           </TapRow>
         ))}
       </Card>

@@ -22,18 +22,21 @@ import {
   parseMoneyToCents,
   todayISO,
 } from "@/utils";
+import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { supabase } from "../../../../lib/supabase";
 
 type Dir = "lent" | "borrowed";
+type Role = "debtor" | "creditor" | "both";
 type Loan = {
   id: string;
   person_id: string;
   direction: Dir;
   description: string;
   principal_cents: number;
+  total_cents: number;
   account_id: string | null;
   start_date: string;
   archived: boolean;
@@ -54,15 +57,25 @@ type Move = {
   account_id: string;
   description: string | null;
 };
-type Person = { id: string; name: string; archived: boolean };
+type Person = { id: string; name: string; archived: boolean; role: Role };
 type Account = { id: string; name: string; archived: boolean };
-type Panel = {
-  loanId: string;
-  kind: "settle" | "inst";
-  instId: string | null;
-} | null;
+type Panel =
+  | { loanId: string; kind: "settle"; instId: string }
+  | { loanId: string; kind: "inst"; instId: string | null }
+  | { loanId: string; kind: "move"; moveId: string; src: "receipt" | "payment" }
+  | { loanId: string; kind: "rebuild" }
+  | null;
 
 const wrap = { flexDirection: "row", flexWrap: "wrap", gap: 8 } as const;
+
+function eligible(people: Person[], dir: Dir): Person[] {
+  return people.filter(
+    (p) =>
+      !p.archived &&
+      (p.role === "both" ||
+        p.role === (dir === "lent" ? "debtor" : "creditor")),
+  );
+}
 
 export default function Emprestimos() {
   const t = useTheme();
@@ -91,7 +104,7 @@ export default function Emprestimos() {
   );
   const [lAcc, setLAcc] = useState<string | null>(null);
 
-  // painel de parcela / pagamento
+  // painéis dentro do empréstimo
   const [panel, setPanel] = useState<Panel>(null);
   const [sAcc, setSAcc] = useState("");
   const [sAmount, setSAmount] = useState("");
@@ -99,6 +112,10 @@ export default function Emprestimos() {
   const [sDesc, setSDesc] = useState("");
   const [xDue, setXDue] = useState("");
   const [xAmount, setXAmount] = useState("");
+  const [bCount, setBCount] = useState("1");
+  const [bFirst, setBFirst] = useState(
+    formatDateBR(addMonthsKeepDay(todayISO(), 1)),
+  );
 
   useEffect(() => {
     if (openParam) setOpen((o) => ({ ...o, [openParam]: true }));
@@ -109,7 +126,7 @@ export default function Emprestimos() {
       supabase
         .from("loans")
         .select(
-          "id,person_id,direction,description,principal_cents,account_id,start_date,archived",
+          "id,person_id,direction,description,principal_cents,total_cents,account_id,start_date,archived",
         )
         .order("archived")
         .order("start_date", { ascending: false }),
@@ -129,7 +146,7 @@ export default function Emprestimos() {
           "id,loan_installment_id,amount_cents,date,account_id,description",
         )
         .not("loan_installment_id", "is", null),
-      supabase.from("people").select("id,name,archived").order("name"),
+      supabase.from("people").select("id,name,archived,role").order("name"),
       supabase.from("accounts").select("id,name,archived").order("name"),
     ]);
     const err =
@@ -187,9 +204,13 @@ export default function Emprestimos() {
     const mv = moves
       .filter((m) => ids.has(m.installment_id))
       .sort((a, b) => (a.date < b.date ? 1 : -1));
-    const total = list.reduce((s, i) => s + i.amount_cents, 0);
+    const sum = list.reduce((s, i) => s + i.amount_cents, 0);
     const settled = mv.reduce((s, m) => s + m.amount_cents, 0);
-    return { list, mv, total, settled, rest: total - settled };
+    const withMoves = new Set(mv.map((m) => m.installment_id));
+    const keptSum = list
+      .filter((i) => withMoves.has(i.id))
+      .reduce((s, i) => s + i.amount_cents, 0);
+    return { list, mv, sum, settled, rest: sum - settled, withMoves, keptSum };
   }
 
   const totals = useMemo(() => {
@@ -233,11 +254,17 @@ export default function Emprestimos() {
     setError("");
   }
 
+  function pickDir(d: Dir) {
+    setLDir(d);
+    const list = eligible(people, d);
+    if (!list.some((p) => p.id === lPerson)) setLPerson(list[0]?.id ?? "");
+  }
+
   function openNewLoan() {
     resetLoan();
     setPanel(null);
     setLDir("lent");
-    setLPerson(people.find((p) => !p.archived)?.id ?? "");
+    setLPerson(eligible(people, "lent")[0]?.id ?? "");
     setLMode("new");
   }
 
@@ -248,6 +275,7 @@ export default function Emprestimos() {
     setLPerson(l.person_id);
     setLDesc(l.description);
     setLPrincipal(centsToInput(l.principal_cents));
+    setLTotal(centsToInput(l.total_cents));
     setLStart(formatDateBR(l.start_date));
     setLAcc(l.account_id);
     setError("");
@@ -257,7 +285,7 @@ export default function Emprestimos() {
     setError("");
     if (!lPerson)
       return setError(
-        "Escolha a pessoa. Cadastre em Cadastros → Pessoas, se preciso.",
+        "Escolha a pessoa. Ajuste o papel dela em Cadastros → Pessoas, se preciso.",
       );
     if (!lDesc.trim()) return setError("Informe a descrição do empréstimo.");
     const principal = parseMoneyToCents(lPrincipal);
@@ -267,19 +295,20 @@ export default function Emprestimos() {
     if (!start) return setError("Data do empréstimo inválida. Use DD/MM/AAAA.");
 
     let total = principal;
+    if (lTotal.trim() !== "") {
+      const v = parseMoneyToCents(lTotal);
+      if (v === null || v <= 0)
+        return setError("Total a devolver inválido. Use o formato 1.234,56");
+      total = v;
+    }
+    if (total < principal)
+      return setError(
+        "O total a devolver não pode ser menor que o valor emprestado.",
+      );
+
     let count = 1;
     let first = start;
     if (lMode === "new") {
-      if (lTotal.trim() !== "") {
-        const v = parseMoneyToCents(lTotal);
-        if (v === null || v <= 0)
-          return setError("Total a devolver inválido. Use o formato 1.234,56");
-        total = v;
-      }
-      if (total < principal)
-        return setError(
-          "O total a devolver não pode ser menor que o valor emprestado.",
-        );
       count = parseInt(lCount, 10);
       if (!Number.isInteger(count) || count < 1 || count > 360)
         return setError("As parcelas devem ser de 1 a 360.");
@@ -290,7 +319,7 @@ export default function Emprestimos() {
         );
       first = f;
     }
-    const { data, error } = await supabase.rpc("save_loan", {
+    const { error } = await supabase.rpc("save_loan", {
       p_id: lMode === "new" ? null : lMode,
       p_person: lPerson,
       p_direction: lDir,
@@ -303,9 +332,7 @@ export default function Emprestimos() {
       p_first_due: first,
     });
     if (error) return setError(friendlyError(error));
-    const id = data as string;
     resetLoan();
-    setOpen((o) => ({ ...o, [id]: true }));
     load();
   }
 
@@ -319,14 +346,14 @@ export default function Emprestimos() {
   }
 
   async function removeLoan(l: Loan) {
-    const msg = `Excluir o empréstimo "${l.description}"? As parcelas saem do Planejamento, e o valor emprestado deixa de movimentar a conta. Pagamentos já feitos continuam registrados, só desvinculados.`;
+    const msg = `Excluir o empréstimo "${l.description}"? As parcelas saem do Planejamento, e o valor emprestado deixa de movimentar a conta. Recebimentos e pagamentos já feitos continuam registrados, só desvinculados.`;
     if (!(await confirmAction(msg))) return;
     const { error } = await supabase.from("loans").delete().eq("id", l.id);
     if (error) setError(friendlyError(error));
     else load();
   }
 
-  // ---------- parcelas e pagamentos ----------
+  // ---------- recebimento / pagamento ----------
   function openSettle(l: Loan, i: Inst, rest: number) {
     resetLoan();
     setError("");
@@ -337,8 +364,18 @@ export default function Emprestimos() {
     setPanel({ loanId: l.id, kind: "settle", instId: i.id });
   }
 
-  async function saveSettle() {
-    if (!panel || panel.kind !== "settle") return;
+  function openEditMove(l: Loan, m: Move) {
+    resetLoan();
+    setError("");
+    setSAcc(m.account_id);
+    setSAmount(centsToInput(m.amount_cents));
+    setSDate(formatDateBR(m.date));
+    setSDesc(m.description ?? "");
+    setPanel({ loanId: l.id, kind: "move", moveId: m.id, src: m.src });
+  }
+
+  async function savePayment() {
+    if (!panel || (panel.kind !== "settle" && panel.kind !== "move")) return;
     const l = loans.find((x) => x.id === panel.loanId);
     if (!l) return;
     setError("");
@@ -350,24 +387,51 @@ export default function Emprestimos() {
       );
     const iso = parseDateBR(sDate);
     if (!iso) return setError("Data inválida. Use DD/MM/AAAA.");
-    const row = {
-      person_id: l.person_id,
+    const fields = {
       account_id: sAcc,
       amount_cents: cents,
       date: iso,
       description: sDesc.trim() || null,
-      loan_installment_id: panel.instId,
     };
-    const { error } =
-      l.direction === "lent"
-        ? await supabase.from("person_receipts").insert(row)
-        : await supabase.from("person_payments").insert(row);
-    if (error) return setError(friendlyError(error));
+    let result;
+    if (panel.kind === "move") {
+      result = await supabase
+        .from(panel.src === "receipt" ? "person_receipts" : "person_payments")
+        .update(fields)
+        .eq("id", panel.moveId);
+    } else {
+      const row = {
+        ...fields,
+        person_id: l.person_id,
+        loan_installment_id: panel.instId,
+      };
+      result =
+        l.direction === "lent"
+          ? await supabase.from("person_receipts").insert(row)
+          : await supabase.from("person_payments").insert(row);
+    }
+    if (result.error) return setError(friendlyError(result.error));
     setPanel(null);
     load();
   }
 
-  function openInst(l: Loan, i: Inst | null, list: Inst[]) {
+  async function removeMove(m: Move) {
+    if (
+      !(await confirmAction(
+        `Excluir o registro de ${formatCents(m.amount_cents)}? O saldo da conta será ajustado.`,
+      ))
+    )
+      return;
+    const { error } = await supabase
+      .from(m.src === "receipt" ? "person_receipts" : "person_payments")
+      .delete()
+      .eq("id", m.id);
+    if (error) setError(friendlyError(error));
+    else load();
+  }
+
+  // ---------- parcelas ----------
+  function openInst(i: Inst | null, l: Loan, list: Inst[]) {
     resetLoan();
     setError("");
     if (i) {
@@ -411,12 +475,8 @@ export default function Emprestimos() {
   }
 
   async function removeInst(i: Inst) {
-    if (
-      !(await confirmAction(
-        `Excluir a parcela ${i.number} (${formatCents(i.amount_cents)})?`,
-      ))
-    )
-      return;
+    const msg = `Excluir a parcela ${i.number} (${formatCents(i.amount_cents)})? Recebimentos ou pagamentos dela ficam sem vínculo.`;
+    if (!(await confirmAction(msg))) return;
     const { error } = await supabase
       .from("loan_installments")
       .delete()
@@ -425,19 +485,58 @@ export default function Emprestimos() {
     else load();
   }
 
-  async function removeMove(m: Move) {
-    if (
-      !(await confirmAction(
-        `Excluir o pagamento de ${formatCents(m.amount_cents)}?`,
-      ))
-    )
-      return;
-    const { error } = await supabase
-      .from(m.src === "receipt" ? "person_receipts" : "person_payments")
-      .delete()
-      .eq("id", m.id);
-    if (error) setError(friendlyError(error));
-    else load();
+  // ---------- refazer parcelas em aberto ----------
+  function openRebuild(l: Loan, c: ReturnType<typeof calc>) {
+    resetLoan();
+    setError("");
+    const rest = l.total_cents - c.keptSum;
+    const openList = c.list.filter((i) => !c.withMoves.has(i.id));
+    setBCount(String(rest > 0 ? Math.max(openList.length, 1) : 0));
+    setBFirst(
+      formatDateBR(
+        openList.length
+          ? openList[0].due_date
+          : addMonthsKeepDay(todayISO(), 1),
+      ),
+    );
+    setPanel({ loanId: l.id, kind: "rebuild" });
+  }
+
+  async function saveRebuild(l: Loan, c: ReturnType<typeof calc>) {
+    setError("");
+    const rest = l.total_cents - c.keptSum;
+    const n = parseInt(bCount, 10);
+    if (!Number.isInteger(n) || n < 0 || n > 360)
+      return setError("As parcelas devem ser de 0 a 360.");
+    if (rest < 0)
+      return setError(
+        "As parcelas que já têm movimento passam do total. Corrija o total ou o valor delas.",
+      );
+    if (rest > 0 && n === 0)
+      return setError(
+        `Ainda faltam ${formatCents(rest)}: informe quantas parcelas criar.`,
+      );
+    if (rest === 0 && n > 0)
+      return setError(
+        "Não falta nada: use 0 parcelas para apagar as que estão em aberto.",
+      );
+    let iso = todayISO();
+    if (n > 0) {
+      const f = parseDateBR(bFirst);
+      if (!f)
+        return setError(
+          "Data do primeiro vencimento inválida. Use DD/MM/AAAA.",
+        );
+      iso = f;
+    }
+    const { error } = await supabase.rpc("rebuild_open_installments", {
+      p_loan: l.id,
+      p_count: n,
+      p_first_due: iso,
+    });
+    if (error) return setError(friendlyError(error));
+    setPanel(null);
+    load();
   }
 
   // ---------- formulário do empréstimo ----------
@@ -454,11 +553,16 @@ export default function Emprestimos() {
     nCount >= 1 &&
     nCount <= 360
       ? `${nCount}x de ${formatCents(Math.floor(totalCents / nCount))}` +
-        (totalCents % nCount ? ` (a 1ª leva a diferença de centavos)` : "") +
+        (totalCents % nCount ? " (a 1ª leva a diferença de centavos)" : "") +
         (totalCents > principalCents
           ? ` · juros de ${formatCents(totalCents - principalCents)}`
           : "")
       : "";
+
+  const candidates = eligible(people, lDir);
+  const editingLoan =
+    lMode && lMode !== "new" ? loans.find((x) => x.id === lMode) : null;
+  const editingSum = editingLoan ? calc(editingLoan).sum : 0;
 
   const loanForm = (
     <Card>
@@ -470,29 +574,31 @@ export default function Emprestimos() {
             <Chip
               label="Eu emprestei (a receber)"
               selected={lDir === "lent"}
-              onPress={() => setLDir("lent")}
+              onPress={() => pickDir("lent")}
             />
             <Chip
               label="Peguei emprestado (a pagar)"
               selected={lDir === "borrowed"}
-              onPress={() => setLDir("borrowed")}
+              onPress={() => pickDir("borrowed")}
             />
           </View>
-          <Muted>Pessoa</Muted>
-          {people.filter((p) => !p.archived).length === 0 ? (
-            <Muted>Cadastre a pessoa em Cadastros → Pessoas.</Muted>
+          <Muted>{lDir === "lent" ? "Quem me deve" : "De quem peguei"}</Muted>
+          {candidates.length === 0 ? (
+            <Muted>
+              Nenhum cadastro com o papel{" "}
+              {lDir === "lent" ? '"Me deve"' : '"Eu devo"'} ou "Ambos". Cadastre
+              ou ajuste em Cadastros → Pessoas.
+            </Muted>
           ) : (
             <View style={wrap}>
-              {people
-                .filter((p) => !p.archived)
-                .map((p) => (
-                  <Chip
-                    key={p.id}
-                    label={p.name}
-                    selected={lPerson === p.id}
-                    onPress={() => setLPerson(p.id)}
-                  />
-                ))}
+              {candidates.map((p) => (
+                <Chip
+                  key={p.id}
+                  label={p.name}
+                  selected={lPerson === p.id}
+                  onPress={() => setLPerson(p.id)}
+                />
+              ))}
             </View>
           )}
         </>
@@ -510,36 +616,41 @@ export default function Emprestimos() {
         placeholder="Ex.: Empréstimo para o carro"
       />
       <Field
-        label="Valor emprestado (R$)"
+        label={
+          lDir === "lent"
+            ? "Valor que saiu da conta (emprestado)"
+            : "Valor que entrou na conta (recebido)"
+        }
         value={lPrincipal}
         onChangeText={setLPrincipal}
         placeholder="0,00"
         keyboardType="numbers-and-punctuation"
       />
+      <Field
+        label="Total a devolver (soma das parcelas). Vazio = igual ao valor emprestado"
+        value={lTotal}
+        onChangeText={setLTotal}
+        placeholder="0,00"
+        keyboardType="numbers-and-punctuation"
+      />
       {lMode === "new" ? (
-        <>
-          <Field
-            label="Total a devolver (R$). Vazio = igual ao emprestado"
-            value={lTotal}
-            onChangeText={setLTotal}
-            placeholder="0,00"
-            keyboardType="numbers-and-punctuation"
-          />
-          <Field
-            label="Número de parcelas"
-            value={lCount}
-            onChangeText={setLCount}
-            keyboardType="number-pad"
-          />
-        </>
-      ) : null}
-
+        <Field
+          label="Número de parcelas"
+          value={lCount}
+          onChangeText={setLCount}
+          keyboardType="number-pad"
+        />
+      ) : (
+        <Muted>
+          Soma atual das parcelas: {formatCents(editingSum)}. Mudar o total aqui
+          não altera as parcelas: depois use "Refazer parcelas em aberto".
+        </Muted>
+      )}
       <DateField
         label="Data do empréstimo"
         value={lStart}
         onChange={setLStart}
       />
-
       {lMode === "new" ? (
         <DateField
           label="Primeiro vencimento"
@@ -567,21 +678,73 @@ export default function Emprestimos() {
           ))}
       </View>
       <Muted>
-        Com uma conta escolhida, o valor movimenta o saldo dela na data do
-        empréstimo: sai se você emprestou, entra se você pegou. Use "Não
-        movimentar" para empréstimos que já existiam antes do app.
+        Com uma conta escolhida, o valor emprestado movimenta o saldo dela na
+        data do empréstimo: sai se você emprestou, entra se você pegou. Use "Não
+        movimentar" para empréstimos que já existiam antes do app. O juros é só
+        informativo e não vira despesa.
       </Muted>
-      {lMode !== "new" ? (
-        <Muted>
-          As parcelas não mudam ao editar. Ajuste cada parcela dentro do
-          empréstimo.
-        </Muted>
-      ) : null}
       <ErrorText message={error} />
       <Btn label="Salvar" onPress={saveLoan} />
       <Btn label="Cancelar" variant="outline" onPress={resetLoan} />
     </Card>
   );
+
+  function paymentForm(l: Loan, title: string) {
+    return (
+      <View
+        style={{
+          gap: 12,
+          borderTopWidth: 1,
+          borderTopColor: t.border,
+          paddingTop: 12,
+        }}
+      >
+        <Title>{title}</Title>
+        <Muted>
+          {l.direction === "lent" ? "Conta que recebeu" : "Conta que pagou"}
+        </Muted>
+        <View style={wrap}>
+          {accounts
+            .filter((a) => !a.archived || a.id === sAcc)
+            .map((a) => (
+              <Chip
+                key={a.id}
+                label={a.name}
+                selected={sAcc === a.id}
+                onPress={() => setSAcc(a.id)}
+              />
+            ))}
+        </View>
+        <Field
+          label="Valor (R$)"
+          value={sAmount}
+          onChangeText={setSAmount}
+          keyboardType="numbers-and-punctuation"
+        />
+        <DateField label="Data" value={sDate} onChange={setSDate} />
+        <Field
+          label="Descrição (opcional)"
+          value={sDesc}
+          onChangeText={setSDesc}
+        />
+        <Muted>Não é receita nem despesa: só move o saldo da conta.</Muted>
+        <ErrorText message={error} />
+        <Btn
+          label="Salvar"
+          onPress={savePayment}
+          disabled={activeAccounts.length === 0}
+        />
+        <Btn
+          label="Cancelar"
+          variant="outline"
+          onPress={() => {
+            setPanel(null);
+            setError("");
+          }}
+        />
+      </View>
+    );
+  }
 
   const shown = loans.filter((l) => (showArchived ? l.archived : !l.archived));
 
@@ -607,7 +770,8 @@ export default function Emprestimos() {
         </View>
         <Muted>
           Empréstimos não são receita nem despesa. As parcelas aparecem no
-          Planejamento, no Painel e na Simulação.
+          Planejamento, no Painel e na Simulação. Toque num empréstimo para ver
+          as parcelas.
         </Muted>
       </Card>
 
@@ -640,121 +804,168 @@ export default function Emprestimos() {
         const c = calc(l);
         const isOpen = open[l.id] ?? false;
         const pct =
-          c.total > 0
-            ? Math.min(100, Math.round((c.settled / c.total) * 100))
-            : 0;
-        const interest = c.total - l.principal_cents;
+          c.sum > 0 ? Math.min(100, Math.round((c.settled / c.sum) * 100)) : 0;
+        const interest = l.total_cents - l.principal_cents;
+        const diff = l.total_cents - c.sum;
         const who = personMap.get(l.person_id) ?? "pessoa";
+        const word =
+          l.direction === "lent" ? "Emprestei para" : "Peguei emprestado de";
+        const openInstList = c.list.filter((i) => !c.withMoves.has(i.id));
+        const restTotal = l.total_cents - c.keptSum;
         return (
           <Card key={l.id}>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() =>
-                setSheet({
-                  title: l.description,
-                  subtitle: `${l.direction === "lent" ? "Emprestei para" : "Peguei emprestado de"} ${who}${
-                    l.archived ? " · arquivado" : ""
-                  }`,
-                  amount: formatCents(l.principal_cents),
-                  actions: [
-                    {
-                      label: "Editar",
-                      icon: "create-outline",
-                      onPress: () => editLoan(l),
-                    },
-                    {
-                      label: l.archived ? "Reativar" : "Arquivar",
-                      icon: l.archived
-                        ? "arrow-undo-outline"
-                        : "archive-outline",
-                      onPress: () => toggleArchive(l),
-                    },
-                    {
-                      label: "Excluir",
-                      icon: "trash-outline",
-                      danger: true,
-                      onPress: () => removeLoan(l),
-                    },
-                  ],
-                })
-              }
-              style={{
-                flexDirection: "row",
-                justifyContent: "space-between",
-                gap: 12,
-              }}
+            <View
+              style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}
             >
-              <View style={{ flex: 1, gap: 2 }}>
-                <Text
-                  style={{ color: t.text, fontWeight: "700", fontSize: 16 }}
-                >
-                  {l.description}
-                </Text>
-                <Muted>
-                  {l.direction === "lent"
-                    ? "Emprestei para"
-                    : "Peguei emprestado de"}{" "}
-                  {who} · {formatDateBR(l.start_date)}
-                </Muted>
-                <Muted>
-                  Emprestado {formatCents(l.principal_cents)} · total a devolver{" "}
-                  {formatCents(c.total)}
-                  {interest > 0 ? ` · juros ${formatCents(interest)}` : ""}
-                </Muted>
-                {l.account_id ? (
-                  <Muted>
-                    Movimentou a conta {accMap.get(l.account_id) ?? ""}
-                  </Muted>
-                ) : null}
-              </View>
-              <View style={{ alignItems: "flex-end", gap: 2 }}>
-                <Text style={{ color: t.text, fontWeight: "700" }}>
-                  {formatCents(Math.max(c.rest, 0))}
-                </Text>
-                <Muted>
-                  {l.direction === "lent" ? "a receber" : "a pagar"}
-                </Muted>
-              </View>
-            </Pressable>
-
-            <View style={{ gap: 4 }}>
-              <View
-                style={{
-                  height: 8,
-                  borderRadius: 4,
-                  backgroundColor: t.border,
-                  overflow: "hidden",
-                }}
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setOpen((o) => ({ ...o, [l.id]: !isOpen }))}
+                style={{ flex: 1, gap: 6 }}
               >
                 <View
                   style={{
-                    height: 8,
-                    width: `${pct}%`,
-                    backgroundColor: t.primary,
+                    flexDirection: "row",
+                    justifyContent: "space-between",
+                    gap: 12,
                   }}
+                >
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text
+                      style={{ color: t.text, fontWeight: "700", fontSize: 16 }}
+                    >
+                      {l.description}
+                    </Text>
+                    <Muted>
+                      {word} {who} · {formatDateBR(l.start_date)}
+                      {l.archived ? " · arquivado" : ""}
+                    </Muted>
+                    <Muted>
+                      {l.direction === "lent"
+                        ? "Saiu da conta"
+                        : "Entrou na conta"}{" "}
+                      {formatCents(l.principal_cents)} · total a devolver{" "}
+                      {formatCents(l.total_cents)}
+                      {interest > 0 ? ` · juros ${formatCents(interest)}` : ""}
+                    </Muted>
+                    {l.account_id ? (
+                      <Muted>
+                        Movimentou a conta {accMap.get(l.account_id) ?? ""}
+                      </Muted>
+                    ) : null}
+                  </View>
+                  <View style={{ alignItems: "flex-end", gap: 2 }}>
+                    <Text style={{ color: t.text, fontWeight: "700" }}>
+                      {formatCents(Math.max(c.rest, 0))}
+                    </Text>
+                    <Muted>
+                      {l.direction === "lent" ? "a receber" : "a pagar"}
+                    </Muted>
+                  </View>
+                </View>
+                <View
+                  style={{
+                    height: 8,
+                    borderRadius: 4,
+                    backgroundColor: t.border,
+                    overflow: "hidden",
+                  }}
+                >
+                  <View
+                    style={{
+                      height: 8,
+                      width: `${pct}%`,
+                      backgroundColor: t.primary,
+                    }}
+                  />
+                </View>
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                  }}
+                >
+                  <Muted>
+                    {pct}% {l.direction === "lent" ? "recebido" : "pago"} ·{" "}
+                    {c.list.length}{" "}
+                    {c.list.length === 1 ? "parcela" : "parcelas"}
+                  </Muted>
+                  <Ionicons
+                    name={isOpen ? "chevron-up" : "chevron-down"}
+                    size={18}
+                    color={t.textMuted}
+                  />
+                </View>
+              </Pressable>
+              <Pressable
+                accessibilityLabel="Opções do empréstimo"
+                hitSlop={8}
+                onPress={() =>
+                  setSheet({
+                    title: l.description,
+                    subtitle: `${word} ${who}${l.archived ? " · arquivado" : ""}`,
+                    amount: formatCents(l.total_cents),
+                    actions: [
+                      {
+                        label: "Editar",
+                        icon: "create-outline",
+                        onPress: () => editLoan(l),
+                      },
+                      {
+                        label: l.archived ? "Reativar" : "Arquivar",
+                        icon: l.archived
+                          ? "arrow-undo-outline"
+                          : "archive-outline",
+                        onPress: () => toggleArchive(l),
+                      },
+                      {
+                        label: "Excluir",
+                        icon: "trash-outline",
+                        danger: true,
+                        onPress: () => removeLoan(l),
+                      },
+                    ],
+                  })
+                }
+                style={{ padding: 6 }}
+              >
+                <Ionicons
+                  name="ellipsis-horizontal"
+                  size={20}
+                  color={t.textMuted}
                 />
-              </View>
-              <Muted>
-                {pct}% {l.direction === "lent" ? "recebido" : "pago"} ·{" "}
-                {formatCents(c.settled)} de {formatCents(c.total)}
-              </Muted>
-            </View>
-
-            <View style={wrap}>
-              <Btn
-                small
-                variant="outline"
-                label={isOpen ? "Ocultar parcelas" : "Ver parcelas"}
-                onPress={() => setOpen((o) => ({ ...o, [l.id]: !isOpen }))}
-              />
+              </Pressable>
             </View>
 
             {isOpen ? (
-              <View style={{ gap: 8 }}>
+              <View
+                style={{
+                  gap: 8,
+                  borderTopWidth: 1,
+                  borderTopColor: t.border,
+                  paddingTop: 10,
+                }}
+              >
+                {diff !== 0 ? (
+                  <View style={{ gap: 8 }}>
+                    <Text style={{ color: t.error, fontWeight: "600" }}>
+                      A soma das parcelas ({formatCents(c.sum)}){" "}
+                      {diff > 0 ? "está abaixo" : "está acima"} do total
+                      combinado ({formatCents(l.total_cents)}) em{" "}
+                      {formatCents(Math.abs(diff))}.
+                    </Text>
+                    <Muted>
+                      Refaça as parcelas em aberto para fechar a conta, ou edite
+                      o empréstimo para corrigir o total.
+                    </Muted>
+                  </View>
+                ) : null}
+
                 <Text style={{ color: t.text, fontWeight: "700" }}>
                   Parcelas
                 </Text>
                 {c.list.length === 0 ? <Muted>Nenhuma parcela.</Muted> : null}
+
                 {c.list.map((i) => {
                   const got = c.mv
                     .filter((m) => m.installment_id === i.id)
@@ -766,79 +977,176 @@ export default function Emprestimos() {
                     l.direction,
                   );
                   const rest = i.amount_cents - got;
-                  return (
-                    <TapRow
-                      key={i.id}
-                      onPress={() =>
-                        setSheet({
-                          title: `Parcela ${i.number} · ${l.description}`,
-                          subtitle: `Vence ${formatDateBR(i.due_date)} · ${st.text}`,
-                          amount: formatCents(i.amount_cents),
-                          actions: [
-                            ...(rest > 0
-                              ? [
-                                  {
-                                    label:
-                                      l.direction === "lent"
-                                        ? "Registrar recebimento"
-                                        : "Registrar pagamento",
-                                    icon: "cash-outline" as const,
-                                    onPress: () => openSettle(l, i, rest),
-                                  },
-                                ]
-                              : []),
-                            {
-                              label: "Editar parcela",
-                              icon: "create-outline",
-                              onPress: () => openInst(l, i, c.list),
-                            },
-                            {
-                              label: "Excluir parcela",
-                              icon: "trash-outline",
-                              danger: true,
-                              onPress: () => removeInst(i),
-                            },
-                          ],
-                        })
-                      }
-                    >
+                  const done = got >= i.amount_cents;
+                  if (
+                    panel &&
+                    panel.loanId === l.id &&
+                    panel.kind === "inst" &&
+                    panel.instId === i.id
+                  ) {
+                    return (
                       <View
+                        key={i.id}
                         style={{
-                          flexDirection: "row",
-                          justifyContent: "space-between",
                           gap: 12,
+                          borderTopWidth: 1,
+                          borderTopColor: t.border,
+                          paddingTop: 12,
                         }}
                       >
-                        <View style={{ flex: 1, gap: 2 }}>
-                          <Text style={{ color: t.text, fontWeight: "600" }}>
-                            Parcela {i.number} · vence{" "}
-                            {formatDateBR(i.due_date)}
-                          </Text>
+                        <Title>Editar parcela {i.number}</Title>
+                        {got > 0 ? (
                           <Muted>
-                            {l.direction === "lent" ? "Recebido" : "Pago"}{" "}
-                            {formatCents(got)}
+                            Esta parcela já tem{" "}
+                            {l.direction === "lent"
+                              ? "recebimento"
+                              : "pagamento"}
+                            . Mudar valor ou data não altera o movimento da
+                            conta: para corrigir o saldo, edite o registro
+                            abaixo.
                           </Muted>
-                        </View>
-                        <View style={{ alignItems: "flex-end", gap: 2 }}>
-                          <Text style={{ color: t.text, fontWeight: "700" }}>
-                            {formatCents(i.amount_cents)}
-                          </Text>
-                          <Text
+                        ) : null}
+                        <DateField
+                          label="Vencimento"
+                          value={xDue}
+                          onChange={setXDue}
+                        />
+                        <Field
+                          label="Valor (R$)"
+                          value={xAmount}
+                          onChangeText={setXAmount}
+                          keyboardType="numbers-and-punctuation"
+                        />
+                        <ErrorText message={error} />
+                        <Btn
+                          label="Salvar parcela"
+                          onPress={() => saveInst(c.list)}
+                        />
+                        <Btn
+                          label="Cancelar"
+                          variant="outline"
+                          onPress={() => {
+                            setPanel(null);
+                            setError("");
+                          }}
+                        />
+                      </View>
+                    );
+                  }
+
+                  return (
+                    <View key={i.id}>
+                      <View
+                        style={
+                          done
+                            ? {
+                                backgroundColor: t.success + "1A",
+                                borderLeftWidth: 4,
+                                borderLeftColor: t.success,
+                                borderRadius: 8,
+                                paddingLeft: 8,
+                                marginTop: 4,
+                              }
+                            : undefined
+                        }
+                      >
+                        <TapRow
+                          onPress={() =>
+                            setSheet({
+                              title: `Parcela ${i.number} · ${l.description}`,
+                              subtitle: `Vence ${formatDateBR(i.due_date)} · ${st.text}`,
+                              amount: formatCents(i.amount_cents),
+                              actions: [
+                                ...(rest > 0
+                                  ? [
+                                      {
+                                        label:
+                                          l.direction === "lent"
+                                            ? "Registrar recebimento"
+                                            : "Registrar pagamento",
+                                        icon: "cash-outline" as const,
+                                        onPress: () => openSettle(l, i, rest),
+                                      },
+                                    ]
+                                  : []),
+                                {
+                                  label: "Editar parcela",
+                                  icon: "create-outline",
+                                  onPress: () => openInst(i, l, c.list),
+                                },
+                                {
+                                  label: "Excluir parcela",
+                                  icon: "trash-outline",
+                                  danger: true,
+                                  onPress: () => removeInst(i),
+                                },
+                              ],
+                            })
+                          }
+                        >
+                          <View
                             style={{
-                              color: st.color,
-                              fontSize: 13,
-                              fontWeight: "600",
+                              flexDirection: "row",
+                              justifyContent: "space-between",
+                              gap: 12,
                             }}
                           >
-                            {st.text}
-                          </Text>
-                        </View>
+                            <View style={{ flex: 1, gap: 2 }}>
+                              <Text
+                                style={{
+                                  color: done ? t.success : t.text,
+                                  fontWeight: "600",
+                                }}
+                              >
+                                Parcela {i.number} · vence{" "}
+                                {formatDateBR(i.due_date)}
+                              </Text>
+                              <Muted>
+                                {l.direction === "lent" ? "Recebido" : "Pago"}{" "}
+                                {formatCents(got)}
+                              </Muted>
+                            </View>
+                            <View style={{ alignItems: "flex-end", gap: 2 }}>
+                              <Text
+                                style={{
+                                  color: done ? t.success : t.text,
+                                  fontWeight: "700",
+                                }}
+                              >
+                                {formatCents(i.amount_cents)}
+                              </Text>
+                              <Text
+                                style={{
+                                  color: st.color,
+                                  fontSize: 13,
+                                  fontWeight: "600",
+                                }}
+                              >
+                                {st.text}
+                              </Text>
+                            </View>
+                          </View>
+                        </TapRow>
                       </View>
-                    </TapRow>
+                      {panel &&
+                      panel.loanId === l.id &&
+                      panel.kind === "settle" &&
+                      panel.instId === i.id
+                        ? paymentForm(
+                            l,
+                            l.direction === "lent"
+                              ? "Registrar recebimento"
+                              : "Registrar pagamento",
+                          )
+                        : null}
+                    </View>
                   );
                 })}
 
-                {panel && panel.loanId === l.id && panel.kind === "settle" ? (
+                {panel &&
+                panel.loanId === l.id &&
+                panel.kind === "inst" &&
+                panel.instId === null ? (
                   <View
                     style={{
                       gap: 12,
@@ -847,82 +1155,12 @@ export default function Emprestimos() {
                       paddingTop: 12,
                     }}
                   >
-                    <Title>
-                      {l.direction === "lent"
-                        ? "Registrar recebimento"
-                        : "Registrar pagamento"}
-                    </Title>
-                    <Muted>
-                      {l.direction === "lent"
-                        ? "Conta que recebeu"
-                        : "Conta que pagou"}
-                    </Muted>
-                    <View style={wrap}>
-                      {activeAccounts.map((a) => (
-                        <Chip
-                          key={a.id}
-                          label={a.name}
-                          selected={sAcc === a.id}
-                          onPress={() => setSAcc(a.id)}
-                        />
-                      ))}
-                    </View>
-                    <Field
-                      label="Valor (R$)"
-                      value={sAmount}
-                      onChangeText={setSAmount}
-                      keyboardType="numbers-and-punctuation"
-                    />
-
-                    <DateField label="Data" value={sDate} onChange={setSDate} />
-
-                    <Field
-                      label="Descrição (opcional)"
-                      value={sDesc}
-                      onChangeText={setSDesc}
-                    />
-                    <Muted>
-                      Não é receita nem despesa: só move o saldo da conta.
-                    </Muted>
-                    <ErrorText message={error} />
-                    <Btn
-                      label="Salvar"
-                      onPress={saveSettle}
-                      disabled={activeAccounts.length === 0}
-                    />
-                    <Btn
-                      label="Cancelar"
-                      variant="outline"
-                      onPress={() => {
-                        setPanel(null);
-                        setError("");
-                      }}
-                    />
-                  </View>
-                ) : null}
-
-                {panel && panel.loanId === l.id && panel.kind === "inst" ? (
-                  <View
-                    style={{
-                      gap: 12,
-                      borderTopWidth: 1,
-                      borderTopColor: t.border,
-                      paddingTop: 12,
-                    }}
-                  >
-                    <Title>
-                      {panel.instId ? "Editar parcela" : "Nova parcela"}
-                    </Title>
-
-                    <Field
-                      label="Vencimento (DD/MM/AAAA)"
+                    <Title>Nova parcela</Title>
+                    <DateField
+                      label="Vencimento"
                       value={xDue}
-                      onChangeText={setXDue}
-                      keyboardType="numbers-and-punctuation"
+                      onChange={setXDue}
                     />
-
-                    <DateField label="Data" value={tDate} onChange={setTDate} />
-
                     <Field
                       label="Valor (R$)"
                       value={xAmount}
@@ -945,13 +1183,82 @@ export default function Emprestimos() {
                   </View>
                 ) : null}
 
+                {panel && panel.loanId === l.id && panel.kind === "rebuild" ? (
+                  <View
+                    style={{
+                      gap: 12,
+                      borderTopWidth: 1,
+                      borderTopColor: t.border,
+                      paddingTop: 12,
+                    }}
+                  >
+                    <Title>Refazer parcelas em aberto</Title>
+                    <Muted>
+                      Total combinado {formatCents(l.total_cents)} · parcelas
+                      com movimento (mantidas) {formatCents(c.keptSum)} · falta
+                      distribuir {formatCents(restTotal)}.
+                    </Muted>
+                    <Muted>
+                      As {openInstList.length}{" "}
+                      {openInstList.length === 1
+                        ? "parcela em aberto será apagada"
+                        : "parcelas em aberto serão apagadas"}{" "}
+                      e substituídas pelas novas.
+                    </Muted>
+                    <Field
+                      label="Quantas parcelas novas? (0 só apaga)"
+                      value={bCount}
+                      onChangeText={setBCount}
+                      keyboardType="number-pad"
+                    />
+                    <DateField
+                      label="Primeiro vencimento"
+                      value={bFirst}
+                      onChange={setBFirst}
+                    />
+                    {(() => {
+                      const n = parseInt(bCount, 10);
+                      return restTotal > 0 &&
+                        Number.isInteger(n) &&
+                        n >= 1 &&
+                        n <= 360 ? (
+                        <Muted>
+                          {n}x de {formatCents(Math.floor(restTotal / n))}
+                          {restTotal % n
+                            ? " (a 1ª leva a diferença de centavos)"
+                            : ""}
+                        </Muted>
+                      ) : null;
+                    })()}
+                    <ErrorText message={error} />
+                    <Btn
+                      label="Refazer parcelas"
+                      onPress={() => saveRebuild(l, c)}
+                    />
+                    <Btn
+                      label="Cancelar"
+                      variant="outline"
+                      onPress={() => {
+                        setPanel(null);
+                        setError("");
+                      }}
+                    />
+                  </View>
+                ) : null}
+
                 {!panel || panel.loanId !== l.id ? (
                   <View style={wrap}>
                     <Btn
                       small
                       variant="outline"
                       label="+ Adicionar parcela"
-                      onPress={() => openInst(l, null, c.list)}
+                      onPress={() => openInst(null, l, c.list)}
+                    />
+                    <Btn
+                      small
+                      variant={diff !== 0 ? "primary" : "outline"}
+                      label="Refazer parcelas em aberto"
+                      onPress={() => openRebuild(l, c)}
                     />
                   </View>
                 ) : null}
@@ -964,49 +1271,71 @@ export default function Emprestimos() {
                 {c.mv.length === 0 ? (
                   <Muted>Nenhum registro ainda.</Muted>
                 ) : null}
-                {c.mv.map((m) => (
-                  <TapRow
-                    key={m.id}
-                    onPress={() =>
-                      setSheet({
-                        title:
-                          l.direction === "lent" ? "Recebimento" : "Pagamento",
-                        subtitle: `${formatDateBR(m.date)} · ${accMap.get(m.account_id) ?? ""}`,
-                        amount: formatCents(m.amount_cents),
-                        actions: [
-                          {
-                            label: "Excluir",
-                            icon: "trash-outline",
-                            danger: true,
-                            onPress: () => removeMove(m),
-                          },
-                        ],
-                      })
-                    }
-                  >
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        justifyContent: "space-between",
-                        gap: 12,
-                      }}
+                {c.mv.map((m) => {
+                  if (
+                    panel &&
+                    panel.loanId === l.id &&
+                    panel.kind === "move" &&
+                    panel.moveId === m.id
+                  )
+                    return (
+                      <View key={m.id}>
+                        {paymentForm(l, "Editar registro")}
+                      </View>
+                    );
+                  const instNo = c.list.find(
+                    (i) => i.id === m.installment_id,
+                  )?.number;
+                  const sub = `${formatDateBR(m.date)} · ${accMap.get(m.account_id) ?? ""}${
+                    instNo ? ` · parcela ${instNo}` : ""
+                  }${m.description ? ` · ${m.description}` : ""}`;
+                  return (
+                    <TapRow
+                      key={m.id}
+                      onPress={() =>
+                        setSheet({
+                          title:
+                            l.direction === "lent"
+                              ? "Recebimento"
+                              : "Pagamento",
+                          subtitle: sub,
+                          amount: formatCents(m.amount_cents),
+                          actions: [
+                            {
+                              label: "Editar",
+                              icon: "create-outline",
+                              onPress: () => openEditMove(l, m),
+                            },
+                            {
+                              label: "Excluir",
+                              icon: "trash-outline",
+                              danger: true,
+                              onPress: () => removeMove(m),
+                            },
+                          ],
+                        })
+                      }
                     >
-                      <Text style={{ color: t.text, flex: 1 }}>
-                        {formatDateBR(m.date)} ·{" "}
-                        {accMap.get(m.account_id) ?? ""}
-                        {m.description ? ` · ${m.description}` : ""}
-                      </Text>
-                      <Text
+                      <View
                         style={{
-                          color: l.direction === "lent" ? t.success : t.error,
-                          fontWeight: "600",
+                          flexDirection: "row",
+                          justifyContent: "space-between",
+                          gap: 12,
                         }}
                       >
-                        {formatCents(m.amount_cents)}
-                      </Text>
-                    </View>
-                  </TapRow>
-                ))}
+                        <Text style={{ color: t.text, flex: 1 }}>{sub}</Text>
+                        <Text
+                          style={{
+                            color: l.direction === "lent" ? t.success : t.error,
+                            fontWeight: "600",
+                          }}
+                        >
+                          {formatCents(m.amount_cents)}
+                        </Text>
+                      </View>
+                    </TapRow>
+                  );
+                })}
               </View>
             ) : null}
           </Card>
