@@ -1,7 +1,11 @@
-import { ActionSheet, SheetState, TapRow } from "@/components/actions";
+import {
+  ActionSheet,
+  SheetAction,
+  SheetState,
+  TapRow,
+} from "@/components/actions";
 import { DateField } from "@/components/date-field";
 import { MonthNav } from "@/components/month-nav";
-import { ReceberMes } from "@/components/receber-mes";
 import {
   Btn,
   Card,
@@ -15,27 +19,30 @@ import {
 } from "@/components/ui";
 import { useTheme } from "@/theme";
 import {
+  addMonths,
   addMonthsKeepDay,
   centsToInput,
   defaultDateFor,
   formatCents,
   formatDateBR,
   friendlyError,
+  monthLabel,
   monthStartISO,
   nextMonthStart,
   parseDateBR,
   parseMoneyToCents,
   todayISO,
 } from "@/utils";
+import { Ionicons } from "@expo/vector-icons";
 import { Href, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { supabase } from "../../../lib/supabase";
 
 type Account = { id: string; name: string; archived: boolean };
 type TType = { id: string; name: string; effect: 1 | -1; archived: boolean };
 type Cat = { id: string; name: string; type_id: string; archived: boolean };
-type Item = {
+type Pv = {
   planned_entry_id: string;
   type_id: string;
   category_id: string | null;
@@ -45,61 +52,102 @@ type Item = {
   planned_cents: number;
   realized_cents: number;
   transactions_count: number;
+  series_id: string | null;
 };
-type Unplanned = {
-  id: string;
-  type_id: string;
-  amount_cents: number;
-  date: string;
-  description: string | null;
-};
-type Invoice = {
+type Inv = {
   card_id: string;
   card_name: string;
   due_date: string;
-  closing_date: string;
   total_cents: number;
   paid_cents: number;
 };
-type Deposit = {
+type Rec = {
+  source: "card" | "shared" | "loan";
+  source_id: string;
+  ref_id: string;
+  person_id: string;
+  person_name: string;
+  title: string;
+  due_date: string;
+  owed_cents: number;
+  received_cents: number;
+};
+type Pay = {
+  loan_id: string;
+  installment_id: string;
+  person_name: string;
+  title: string;
+  due_date: string;
+  owed_cents: number;
+  paid_cents: number;
+};
+type Dep = {
   planned_deposit_id: string;
   reserve_id: string;
-  account_id: string | null;
   description: string;
   planned_date: string;
   planned_cents: number;
   realized_cents: number;
-  movements_count: number;
 };
-type FreeDeposit = {
-  id: string;
-  reserve_id: string;
-  amount_cents: number;
+type Item = {
+  key: string;
+  pid?: string;
+  title: string;
+  sub: string;
   date: string;
-  description: string | null;
+  planned: number;
+  done: number;
+  neg?: boolean;
+  doneLabel: string;
+  actions: SheetAction[];
 };
-type Reserve = { id: string; name: string };
+type Block = { id: string; title: string; items: Item[]; note?: string };
 
 const wrap = { flexDirection: "row", flexWrap: "wrap", gap: 8 } as const;
+
+function uuid4(): string {
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    return (c === "x" ? r : (r & 0x3) | 0x8).toString(16);
+  });
+}
+
+function monthsFromNowInclusive(month: string): number {
+  const [y, m] = month.split("-").map(Number);
+  const [cy, cm] = monthStartISO(todayISO()).split("-").map(Number);
+  return (y - cy) * 12 + (m - cm) + 1;
+}
 
 export default function Planejamento() {
   const t = useTheme();
   const router = useRouter();
-  const [month, setMonth] = useState(monthStartISO(todayISO()));
+  const curMonth = monthStartISO(todayISO());
+  const [month, setMonth] = useState(curMonth);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [types, setTypes] = useState<TType[]>([]);
   const [cats, setCats] = useState<Cat[]>([]);
-  const [items, setItems] = useState<Item[]>([]);
-  const [unplanned, setUnplanned] = useState<Unplanned[]>([]);
-  const [invoices, setInvoices] = useState<Invoice[]>([]);
-  const [deposits, setDeposits] = useState<Deposit[]>([]);
-  const [freeDeposits, setFreeDeposits] = useState<FreeDeposit[]>([]);
-  const [reserves, setReserves] = useState<Reserve[]>([]);
+  const [pvs, setPvs] = useState<Pv[]>([]);
+  const [projMap, setProjMap] = useState<Map<string, string>>(new Map());
+  const [projNames, setProjNames] = useState<Map<string, string>>(new Map());
+  const [sharedSet, setSharedSet] = useState<Set<string>>(new Set());
+  const [invs, setInvs] = useState<Inv[]>([]);
+  const [recs, setRecs] = useState<Rec[]>([]);
+  const [pays, setPays] = useState<Pay[]>([]);
+  const [deps, setDeps] = useState<Dep[]>([]);
+  const [resNames, setResNames] = useState<Map<string, string>>(new Map());
+  const [resBalance, setResBalance] = useState(0);
+  const [bal, setBal] = useState<{ opening: number; final: number } | null>(
+    null,
+  );
+  const [accRows, setAccRows] = useState<
+    { id: string; name: string; cents: number }[]
+  >([]);
+  const [accAdj, setAccAdj] = useState(0);
   const [error, setError] = useState("");
-  const [rec, setRec] = useState({ planned: 0, received: 0 });
   const [sheet, setSheet] = useState<SheetState>(null);
+  const [open, setOpen] = useState<Record<string, boolean>>({});
 
-  // mode: null (fechado) | "new" | id do previsto em edição
+  // formulário de previsto. mode: null | "new" | id em edição
   const [mode, setMode] = useState<string | null>(null);
   const [desc, setDesc] = useState("");
   const [typeId, setTypeId] = useState("");
@@ -108,84 +156,195 @@ export default function Planejamento() {
   const [amount, setAmount] = useState("");
   const [date, setDate] = useState(formatDateBR(defaultDateFor(month)));
   const [repeat, setRepeat] = useState("1");
+  const [seriesId, setSeriesId] = useState<string | null>(null);
+  const [scope, setScope] = useState<"one" | "following">("one");
+
+  // lançar na conta (baixa de um previsto)
+  const [launch, setLaunch] = useState<Pv | null>(null);
+  const [lAcc, setLAcc] = useState("");
+  const [lAmount, setLAmount] = useState("");
+  const [lDate, setLDate] = useState(formatDateBR(todayISO()));
+  const [lDesc, setLDesc] = useState("");
 
   const load = useCallback(async () => {
     const next = nextMonthStart(month);
-    const [ac, tp, ct, pl, un, iv, dp, fd, rs] = await Promise.all([
-      supabase.from("accounts").select("id,name,archived").order("name"),
-      supabase
-        .from("transaction_types")
-        .select("id,name,effect,archived")
-        .order("name"),
-      supabase
-        .from("categories")
-        .select("id,name,type_id,archived")
-        .order("name"),
-      supabase
-        .from("planned_vs_actual")
-        .select(
-          "planned_entry_id,type_id,category_id,account_id,description,planned_date,planned_cents,realized_cents,transactions_count",
-        )
-        .gte("planned_date", month)
-        .lt("planned_date", next)
-        .order("planned_date")
-        .order("description"),
-      supabase
-        .from("transactions")
-        .select("id,type_id,amount_cents,date,description")
-        .is("planned_entry_id", null)
-        .is("card_id", null)
-        .gte("date", month)
-        .lt("date", next)
-        .order("date"),
-      supabase
-        .from("card_invoices")
-        .select(
-          "card_id,card_name,due_date,closing_date,total_cents,paid_cents",
-        )
-        .eq("due_month", month)
-        .eq("card_archived", false)
-        .order("due_date")
-        .order("card_name"),
-      supabase
-        .from("planned_deposits_vs_actual")
-        .select(
-          "planned_deposit_id,reserve_id,account_id,description,planned_date,planned_cents,realized_cents,movements_count",
-        )
-        .gte("planned_date", month)
-        .lt("planned_date", next)
-        .order("planned_date"),
-      supabase
-        .from("reserve_movements")
-        .select("id,reserve_id,amount_cents,date,description")
-        .eq("kind", "deposit")
-        .is("planned_deposit_id", null)
-        .gte("date", month)
-        .lt("date", next)
-        .order("date"),
-      supabase.from("reserves").select("id,name"),
-    ]);
+    const [ac, tp, ct, pl, pe, pj, sb, iv, rv, pv, dp, rs, rb] =
+      await Promise.all([
+        supabase.from("accounts").select("id,name,archived").order("name"),
+        supabase
+          .from("transaction_types")
+          .select("id,name,effect,archived")
+          .order("name"),
+        supabase
+          .from("categories")
+          .select("id,name,type_id,archived")
+          .order("name"),
+        supabase
+          .from("planned_vs_actual")
+          .select(
+            "planned_entry_id,type_id,category_id,account_id,description,planned_date,planned_cents,realized_cents,transactions_count,series_id",
+          )
+          .gte("planned_date", month)
+          .lt("planned_date", next)
+          .order("planned_date")
+          .order("description"),
+        supabase
+          .from("planned_entries")
+          .select("id,project_id")
+          .not("project_id", "is", null)
+          .gte("planned_date", month)
+          .lt("planned_date", next),
+        supabase.from("projects").select("id,name"),
+        supabase
+          .from("shared_bill_items")
+          .select("planned_entry_id")
+          .not("planned_entry_id", "is", null)
+          .gte("due_date", month)
+          .lt("due_date", next),
+        supabase
+          .from("card_invoices")
+          .select("card_id,card_name,due_date,total_cents,paid_cents")
+          .eq("due_month", month)
+          .eq("card_archived", false)
+          .order("due_date"),
+        supabase
+          .from("third_party_receivables")
+          .select(
+            "source,source_id,ref_id,person_id,person_name,title,due_date,owed_cents,received_cents",
+          )
+          .eq("due_month", month)
+          .order("due_date")
+          .order("person_name"),
+        supabase
+          .from("third_party_payables")
+          .select(
+            "loan_id,installment_id,person_name,title,due_date,owed_cents,paid_cents",
+          )
+          .eq("due_month", month)
+          .order("due_date"),
+        supabase
+          .from("planned_deposits_vs_actual")
+          .select(
+            "planned_deposit_id,reserve_id,description,planned_date,planned_cents,realized_cents",
+          )
+          .eq("month", month)
+          .order("planned_date"),
+        supabase.from("reserves").select("id,name"),
+        supabase.from("reserve_balances").select("balance_cents,archived"),
+      ]);
     const err =
       ac.error ??
       tp.error ??
       ct.error ??
       pl.error ??
-      un.error ??
+      pe.error ??
+      pj.error ??
+      sb.error ??
       iv.error ??
+      rv.error ??
+      pv.error ??
       dp.error ??
-      fd.error ??
-      rs.error;
+      rs.error ??
+      rb.error;
     if (err) return setError(friendlyError(err));
     setAccounts(ac.data as Account[]);
     setTypes(tp.data as TType[]);
     setCats(ct.data as Cat[]);
-    setItems(pl.data as Item[]);
-    setUnplanned(un.data as Unplanned[]);
-    setInvoices(iv.data as Invoice[]);
-    setDeposits(dp.data as Deposit[]);
-    setFreeDeposits(fd.data as FreeDeposit[]);
-    setReserves(rs.data as Reserve[]);
-  }, [month]);
+    setPvs(pl.data as Pv[]);
+    setProjMap(
+      new Map(
+        (pe.data as { id: string; project_id: string }[]).map((x) => [
+          x.id,
+          x.project_id,
+        ]),
+      ),
+    );
+    setProjNames(
+      new Map(
+        (pj.data as { id: string; name: string }[]).map((x) => [x.id, x.name]),
+      ),
+    );
+    setSharedSet(
+      new Set(
+        (sb.data as { planned_entry_id: string }[]).map(
+          (x) => x.planned_entry_id,
+        ),
+      ),
+    );
+    setInvs(iv.data as Inv[]);
+    setRecs(rv.data as Rec[]);
+    setPays(pv.data as Pay[]);
+    setDeps(dp.data as Dep[]);
+    setResNames(
+      new Map(
+        (rs.data as { id: string; name: string }[]).map((x) => [x.id, x.name]),
+      ),
+    );
+    setResBalance(
+      (rb.data as { balance_cents: number; archived: boolean }[])
+        .filter((x) => !x.archived)
+        .reduce((s, x) => s + x.balance_cents, 0),
+    );
+
+    // saldo inicial e final do mês
+    setBal(null);
+    setAccRows([]);
+    setAccAdj(0);
+    const ex = await supabase.rpc("dashboard_month_accounts", {
+      p_month: month,
+    });
+    if (ex.error) return setError(friendlyError(ex.error));
+    const act = (
+      (ex.data ?? []) as {
+        account_id: string;
+        name: string;
+        archived: boolean;
+        opening_cents: number;
+        closing_cents: number;
+      }[]
+    ).filter((a) => !a.archived);
+    const openAcc = act.reduce((s, a) => s + a.opening_cents, 0);
+    const ab = await supabase
+      .from("account_balances")
+      .select("account_id,name,balance_cents,archived");
+    if (ab.error) return setError(friendlyError(ab.error));
+    const nowRows = (
+      ab.data as {
+        account_id: string;
+        name: string;
+        balance_cents: number;
+        archived: boolean;
+      }[]
+    )
+      .filter((a) => !a.archived)
+      .map((a) => ({ id: a.account_id, name: a.name, cents: a.balance_cents }));
+    const nowBal = nowRows.reduce((s, a) => s + a.cents, 0);
+    const closeAcc = act.reduce((s, a) => s + a.closing_cents, 0);
+    if (month < curMonth) {
+      setAccRows(
+        act.map((a) => ({
+          id: a.account_id,
+          name: a.name,
+          cents: a.opening_cents,
+        })),
+      );
+      setBal({ opening: openAcc, final: closeAcc });
+      return;
+    }
+    const n = monthsFromNowInclusive(month);
+    if (n < 1 || n > 120) return;
+    const pr = await supabase.rpc("dashboard_projection", { p_months: n });
+    if (pr.error) return setError(friendlyError(pr.error));
+    const rows = (pr.data ?? []) as { month: string; balance_cents: number }[];
+    const here = rows.find((r) => r.month === month);
+    if (!here) return;
+    const prev = rows.find((r) => r.month === addMonths(month, -1));
+    const opening =
+      month === curMonth ? nowBal : prev ? prev.balance_cents : openAcc;
+    setAccRows(nowRows);
+    setAccAdj(opening - nowBal);
+    setBal({ opening, final: here.balance_cents });
+  }, [month, curMonth]);
 
   useEffect(() => {
     load();
@@ -195,85 +354,27 @@ export default function Planejamento() {
     if (mode === null) setDate(formatDateBR(defaultDateFor(month)));
   }, [month]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const activeAccounts = useMemo(
+    () => accounts.filter((a) => !a.archived),
+    [accounts],
+  );
   const activeTypes = useMemo(() => types.filter((x) => !x.archived), [types]);
   const typeMap = useMemo(() => new Map(types.map((x) => [x.id, x])), [types]);
   const accMap = useMemo(
-    () => new Map(accounts.map((a) => [a.id, a])),
+    () => new Map(accounts.map((a) => [a.id, a.name])),
     [accounts],
   );
-  const catMap = useMemo(() => new Map(cats.map((c) => [c.id, c])), [cats]);
-  const resMap = useMemo(
-    () => new Map(reserves.map((r) => [r.id, r.name])),
-    [reserves],
+  const catMap = useMemo(
+    () => new Map(cats.map((c) => [c.id, c.name])),
+    [cats],
   );
 
   useEffect(() => {
     if (!typeId && activeTypes.length) setTypeId(activeTypes[0].id);
   }, [typeId, activeTypes]);
 
-  // Faturas de cartão do mês (sempre saída)
-  const cardTotals = useMemo(
-    () => ({
-      planned: invoices.reduce((s, i) => s + i.total_cents, 0),
-      realized: invoices.reduce((s, i) => s + i.paid_cents, 0),
-    }),
-    [invoices],
-  );
-
-  // Aportes em reservas do mês (saem da conta, mas não são despesa)
-  const depTotals = useMemo(
-    () => ({
-      planned: deposits.reduce((s, d) => s + d.planned_cents, 0),
-      realized:
-        deposits.reduce((s, d) => s + d.realized_cents, 0) +
-        freeDeposits.reduce((s, d) => s + d.amount_cents, 0),
-    }),
-    [deposits, freeDeposits],
-  );
-
-  // Previsto x realizado por tipo. O realizado de cada previsto conta no mês do previsto.
-  const summary = useMemo(() => {
-    const m = new Map<string, { planned: number; realized: number }>();
-    const get = (id: string) => m.get(id) ?? { planned: 0, realized: 0 };
-    for (const i of items) {
-      const v = get(i.type_id);
-      m.set(i.type_id, {
-        planned: v.planned + i.planned_cents,
-        realized: v.realized + i.realized_cents,
-      });
-    }
-    for (const u of unplanned) {
-      const v = get(u.type_id);
-      m.set(u.type_id, {
-        planned: v.planned,
-        realized: v.realized + u.amount_cents,
-      });
-    }
-    let plannedResult = 0;
-    let realizedResult = 0;
-    for (const [id, v] of m) {
-      const e = typeMap.get(id)?.effect ?? 1;
-      plannedResult += e * v.planned;
-      realizedResult += e * v.realized;
-    }
-    return { rows: [...m.entries()], plannedResult, realizedResult };
-  }, [items, unplanned, typeMap]);
-
-  const plannedResult =
-    summary.plannedResult -
-    cardTotals.planned -
-    depTotals.planned +
-    rec.planned;
-  const realizedResult =
-    summary.realizedResult -
-    cardTotals.realized -
-    depTotals.realized +
-    rec.received;
-  const hasDeposits = deposits.length > 0 || freeDeposits.length > 0;
-  const hasAnything =
-    summary.rows.length > 0 || invoices.length > 0 || hasDeposits;
-
-  function reset() {
+  // ---------- formulário de previsto ----------
+  function resetForm() {
     setMode(null);
     setDesc("");
     setCategoryId(null);
@@ -282,28 +383,29 @@ export default function Planejamento() {
     setRepeat("1");
     setDate(formatDateBR(defaultDateFor(month)));
     setError("");
+    setSeriesId(null);
+    setScope("one");
   }
 
   function openNew() {
-    reset();
+    resetForm();
+    setLaunch(null);
     setMode("new");
   }
 
-  function edit(i: Item) {
-    setMode(i.planned_entry_id);
-    setDesc(i.description);
-    setTypeId(i.type_id);
-    setCategoryId(i.category_id);
-    setAccountId(i.account_id);
-    setAmount(centsToInput(i.planned_cents));
-    setDate(formatDateBR(i.planned_date));
+  function edit(p: Pv) {
+    setLaunch(null);
+    setSeriesId(p.series_id);
+    setScope("one");
+    setMode(p.planned_entry_id);
+    setDesc(p.description);
+    setTypeId(p.type_id);
+    setCategoryId(p.category_id);
+    setAccountId(p.account_id);
+    setAmount(centsToInput(p.planned_cents));
+    setDate(formatDateBR(p.planned_date));
     setRepeat("1");
     setError("");
-  }
-
-  function pickType(id: string) {
-    setTypeId(id);
-    setCategoryId(null);
   }
 
   async function save() {
@@ -317,7 +419,6 @@ export default function Planejamento() {
       );
     const iso = parseDateBR(date);
     if (!iso) return setError("Data inválida. Use DD/MM/AAAA.");
-
     const base = {
       type_id: typeId,
       category_id: categoryId,
@@ -325,17 +426,28 @@ export default function Planejamento() {
       description: desc.trim(),
       amount_cents: cents,
     };
-
     let result;
     if (mode === "new") {
       const n = parseInt(repeat, 10);
       if (!Number.isInteger(n) || n < 1 || n > 120)
         return setError("Repetição deve ser entre 1 e 120 meses.");
+      const sid = n > 1 ? uuid4() : null;
       const rows = Array.from({ length: n }, (_, k) => ({
         ...base,
         planned_date: addMonthsKeepDay(iso, k),
+        series_id: sid,
       }));
       result = await supabase.from("planned_entries").insert(rows);
+    } else if (scope === "following" && seriesId) {
+      result = await supabase.rpc("update_planned_series", {
+        p_id: mode,
+        p_category: categoryId,
+        p_account: accountId,
+        p_description: desc.trim(),
+        p_amount: cents,
+        p_date: iso,
+        p_following: true,
+      });
     } else {
       result = await supabase
         .from("planned_entries")
@@ -343,40 +455,341 @@ export default function Planejamento() {
         .eq("id", mode!);
     }
     if (result.error) return setError(friendlyError(result.error));
-    reset();
+    resetForm();
     if (monthStartISO(iso) !== month) setMonth(monthStartISO(iso));
     else load();
   }
 
-  async function remove(i: Item) {
-    const msg = `Excluir o previsto "${i.description}"? Os lançamentos já feitos nele serão mantidos, apenas desvinculados.`;
+  async function removeOne(p: Pv) {
+    const msg = `Excluir o previsto "${p.description}"? Os lançamentos já feitos nele serão mantidos, apenas desvinculados.`;
     if (!(await confirmAction(msg))) return;
     const { error } = await supabase
       .from("planned_entries")
       .delete()
-      .eq("id", i.planned_entry_id);
+      .eq("id", p.planned_entry_id);
     if (error) setError(friendlyError(error));
     else load();
   }
 
-  function statusOf(planned: number, realized: number, count: number) {
-    if (count === 0) return { text: "Pendente", color: t.textMuted };
-    if (realized < planned) return { text: "Parcial", color: t.primary };
-    if (realized === planned) return { text: "Realizado", color: t.success };
-    return { text: "Acima do previsto", color: t.error };
+  async function removeFollowing(p: Pv) {
+    const msg = `Excluir "${p.description}" e todos os seguintes da série? Os que já têm lançamento na conta são mantidos.`;
+    if (!(await confirmAction(msg))) return;
+    const { error } = await supabase.rpc("delete_planned_series", {
+      p_id: p.planned_entry_id,
+    });
+    if (error) setError(friendlyError(error));
+    else load();
   }
 
-  function invoiceStatus(inv: Invoice) {
-    const remaining = inv.total_cents - inv.paid_cents;
-    if (inv.paid_cents === 0)
-      return inv.due_date < todayISO()
-        ? { text: "Vencida", color: t.error }
-        : { text: "Em aberto", color: t.textMuted };
-    if (remaining > 0) return { text: "Paga em parte", color: t.primary };
-    if (remaining === 0) return { text: "Paga", color: t.success };
-    return { text: "Paga a maior", color: t.error };
+  function remove(p: Pv) {
+    if (!p.series_id) {
+      removeOne(p);
+      return;
+    }
+    setSheet({
+      title: "Excluir previsto",
+      subtitle: `"${p.description}" faz parte de uma série de meses`,
+      actions: [
+        {
+          label: "Excluir só este",
+          icon: "trash-outline",
+          danger: true,
+          onPress: () => removeOne(p),
+        },
+        {
+          label: "Excluir este e os seguintes",
+          icon: "trash-outline",
+          danger: true,
+          onPress: () => removeFollowing(p),
+        },
+      ],
+    });
   }
 
+  // ---------- lançar na conta ----------
+  function openLaunch(p: Pv) {
+    resetForm();
+    setError("");
+    setLAcc(p.account_id ?? activeAccounts[0]?.id ?? "");
+    setLAmount(centsToInput(Math.max(p.planned_cents - p.realized_cents, 0)));
+    setLDate(formatDateBR(todayISO()));
+    setLDesc(p.description);
+    setLaunch(p);
+  }
+
+  async function saveLaunch() {
+    if (!launch) return;
+    setError("");
+    if (!lAcc) return setError("Escolha a conta.");
+    const cents = parseMoneyToCents(lAmount);
+    if (cents === null || cents <= 0)
+      return setError(
+        "Informe um valor maior que zero. Use o formato 1.234,56",
+      );
+    const iso = parseDateBR(lDate);
+    if (!iso) return setError("Data inválida. Use DD/MM/AAAA.");
+    const { error } = await supabase.from("transactions").insert({
+      account_id: lAcc,
+      type_id: launch.type_id,
+      category_id: launch.category_id,
+      planned_entry_id: launch.planned_entry_id,
+      amount_cents: cents,
+      date: iso,
+      description: lDesc.trim() || null,
+    });
+    if (error) return setError(friendlyError(error));
+    setLaunch(null);
+    load();
+  }
+
+  // ---------- montagem dos blocos ----------
+  function go(href: string): () => void {
+    return () => router.push(href as Href);
+  }
+
+  function plannedItem(p: Pv): Item {
+    const tp = typeMap.get(p.type_id);
+    const projectId = projMap.get(p.planned_entry_id);
+    const shared = sharedSet.has(p.planned_entry_id);
+    const rem = p.planned_cents - p.realized_cents;
+    const acts: SheetAction[] = [];
+    if (rem > 0)
+      acts.push({
+        label: "Lançar na conta",
+        icon: "cash-outline",
+        onPress: () => openLaunch(p),
+      });
+    if (shared) {
+      acts.push({
+        label: "Abrir despesas compartilhadas",
+        icon: "people-circle-outline",
+        onPress: go("/compartilhadas"),
+      });
+    } else {
+      acts.push({
+        label: "Corrigir",
+        icon: "create-outline",
+        onPress: () => edit(p),
+      });
+      acts.push({
+        label: "Excluir",
+        icon: "trash-outline",
+        danger: true,
+        onPress: () => remove(p),
+      });
+    }
+    if (projectId)
+      acts.push({
+        label: "Abrir projeto",
+        icon: "bulb-outline",
+        onPress: go(`/projetos/${projectId}`),
+      });
+    const projName = projectId ? projNames.get(projectId) : null;
+    return {
+      key: `p-${p.planned_entry_id}`,
+      pid: p.planned_entry_id,
+      title: p.description,
+      sub: `${formatDateBR(p.planned_date).slice(0, 5)} · ${tp?.name ?? ""}${
+        p.category_id ? ` · ${catMap.get(p.category_id) ?? ""}` : ""
+      }${p.account_id ? ` · ${accMap.get(p.account_id) ?? ""}` : ""}${shared ? " · compartilhada" : ""}${
+        projName ? ` · ${projName}` : ""
+      }`,
+      date: p.planned_date,
+      planned: p.planned_cents,
+      done: p.realized_cents,
+      neg: !!projectId && tp?.effect === 1,
+      doneLabel: "Lançado",
+      actions: acts,
+    };
+  }
+
+  const incomePlanned: Item[] = [];
+  const expensePlanned: Item[] = [];
+  const projectPlanned: Item[] = [];
+  for (const p of pvs) {
+    const it = plannedItem(p);
+    if (projMap.has(p.planned_entry_id)) projectPlanned.push(it);
+    else if (typeMap.get(p.type_id)?.effect === 1) incomePlanned.push(it);
+    else expensePlanned.push(it);
+  }
+
+  const recItems: Item[] = recs.map((r) => {
+    const what =
+      r.source === "card"
+        ? "cartão"
+        : r.source === "shared"
+          ? "compartilhada"
+          : "empréstimo";
+    const acts: SheetAction[] = [
+      {
+        label: "Registrar recebimento",
+        icon: "cash-outline",
+        onPress: go(`/receber/${r.person_id}`),
+      },
+    ];
+    if (r.source === "card")
+      acts.push({
+        label: "Abrir cartão",
+        icon: "card-outline",
+        onPress: go(`/cartoes/${r.source_id}`),
+      });
+    if (r.source === "shared")
+      acts.push({
+        label: "Abrir despesas compartilhadas",
+        icon: "people-circle-outline",
+        onPress: go("/compartilhadas"),
+      });
+    if (r.source === "loan")
+      acts.push({
+        label: "Abrir empréstimo",
+        icon: "swap-horizontal-outline",
+        onPress: go(`/emprestimos?open=${r.ref_id}`),
+      });
+    return {
+      key: `r-${r.source}-${r.source_id}-${r.person_id}`,
+      title: `${r.person_name} · ${r.title}`,
+      sub: `${formatDateBR(r.due_date).slice(0, 5)} · a receber (${what})`,
+      date: r.due_date,
+      planned: r.owed_cents,
+      done: r.received_cents,
+      doneLabel: "Recebido",
+      actions: acts,
+    };
+  });
+
+  const cardItems: Item[] = invs.map((v) => ({
+    key: `c-${v.card_id}-${v.due_date}`,
+    title: `Fatura ${v.card_name}`,
+    sub: `vence ${formatDateBR(v.due_date)}`,
+    date: v.due_date,
+    planned: Math.max(v.total_cents, 0),
+    done: v.paid_cents,
+    doneLabel: "Paga",
+    actions: [
+      {
+        label: "Abrir cartão para pagar a fatura",
+        icon: "card-outline",
+        onPress: go(`/cartoes/${v.card_id}`),
+      },
+    ],
+  }));
+
+  const payItems: Item[] = pays.map((p) => ({
+    key: `y-${p.installment_id}`,
+    title: `${p.person_name} · ${p.title}`,
+    sub: `vence ${formatDateBR(p.due_date)} · empréstimo a pagar`,
+    date: p.due_date,
+    planned: p.owed_cents,
+    done: p.paid_cents,
+    doneLabel: "Pago",
+    actions: [
+      {
+        label: "Abrir empréstimo",
+        icon: "swap-horizontal-outline",
+        onPress: go(`/emprestimos?open=${p.loan_id}`),
+      },
+    ],
+  }));
+
+  const depItems: Item[] = deps.map((d) => ({
+    key: `d-${d.planned_deposit_id}`,
+    title: `${d.description} · ${resNames.get(d.reserve_id) ?? "Reserva"}`,
+    sub: `${formatDateBR(d.planned_date).slice(0, 5)} · aporte previsto`,
+    date: d.planned_date,
+    planned: d.planned_cents,
+    done: d.realized_cents,
+    doneLabel: "Aportado",
+    actions: [
+      {
+        label: "Abrir Reservas",
+        icon: "trending-up-outline",
+        onPress: go("/reservas"),
+      },
+    ],
+  }));
+
+  const byDate = (a: Item, b: Item) =>
+    a.date < b.date ? -1 : a.date > b.date ? 1 : 0;
+  const income = [...incomePlanned, ...recItems].sort(byDate);
+
+  const blocks: Block[] = [
+    {
+      id: "receitas",
+      title: "1 · Receitas",
+      items: income,
+      note: "Inclui só a parte que terceiros me devem (cartões, contas compartilhadas e empréstimos que fiz).",
+    },
+    {
+      id: "despesas",
+      title: "2 · Despesas",
+      items: expensePlanned,
+      note: "Contas compartilhadas entram pelo total. A parte dos outros está em Receitas.",
+    },
+    {
+      id: "cartoes",
+      title: "3 · Cartões",
+      items: cardItems.sort(byDate),
+      note: "Total de cada fatura. A parte de terceiros está em Receitas.",
+    },
+    {
+      id: "emprestimos",
+      title: "4 · Empréstimos a pagar",
+      items: payItems.sort(byDate),
+    },
+    {
+      id: "projetos",
+      title: "5 · Projetos",
+      items: projectPlanned,
+      note: "Previstos de projetos contratados. Entradas de projeto reduzem o total.",
+    },
+    {
+      id: "reservas",
+      title: "6 · Reservas",
+      items: depItems,
+      note: `Aportes previstos. Saldo atual em reservas: ${formatCents(resBalance)} (não entra no resultado).`,
+    },
+  ];
+
+  function sums(items: Item[]) {
+    let planned = 0;
+    let done = 0;
+    let rem = 0;
+    for (const x of items) {
+      const k = x.neg ? -1 : 1;
+      planned += k * x.planned;
+      done += k * x.done;
+      rem += k * Math.max(x.planned - x.done, 0);
+    }
+    return { planned, done, rem };
+  }
+
+  const totals = blocks.map((b) => ({ id: b.id, ...sums(b.items) }));
+  const tot = (id: string) => totals.find((x) => x.id === id)!;
+  const R = tot("receitas");
+  const D = totals
+    .filter((x) => x.id !== "receitas")
+    .reduce(
+      (s, x) => ({
+        planned: s.planned + x.planned,
+        done: s.done + x.done,
+        rem: s.rem + x.rem,
+      }),
+      { planned: 0, done: 0, rem: 0 },
+    );
+  const resPlanned = R.planned - D.planned;
+  const resDone = R.done - D.done;
+  const resProjected = R.done + R.rem - (D.done + D.rem);
+
+  function statusOf(it: Item) {
+    if (it.planned > 0 && it.done >= it.planned)
+      return { text: it.doneLabel, color: t.success, done: true };
+    if (it.done > 0) return { text: "Parcial", color: t.primary, done: false };
+    if (it.date < todayISO())
+      return { text: "Atrasado", color: t.error, done: false };
+    return { text: "Previsto", color: t.textMuted, done: false };
+  }
+
+  // ---------- formulários ----------
   const repeatN = parseInt(repeat, 10);
   const firstIso = parseDateBR(date);
   const repeatPreview =
@@ -393,7 +806,6 @@ export default function Planejamento() {
         onChangeText={setDesc}
         placeholder="Ex.: Aluguel"
       />
-
       <Muted>Tipo</Muted>
       {mode === "new" ? (
         <View style={wrap}>
@@ -402,7 +814,10 @@ export default function Planejamento() {
               key={x.id}
               label={`${x.name} ${x.effect === 1 ? "(+)" : "(−)"}`}
               selected={typeId === x.id}
-              onPress={() => pickType(x.id)}
+              onPress={() => {
+                setTypeId(x.id);
+                setCategoryId(null);
+              }}
             />
           ))}
         </View>
@@ -412,7 +827,6 @@ export default function Planejamento() {
           criado)
         </Muted>
       )}
-
       <Muted>Categoria</Muted>
       <View style={wrap}>
         <Chip
@@ -433,7 +847,6 @@ export default function Planejamento() {
             />
           ))}
       </View>
-
       <Muted>Conta (opcional)</Muted>
       <View style={wrap}>
         <Chip
@@ -452,7 +865,6 @@ export default function Planejamento() {
             />
           ))}
       </View>
-
       <Field
         label="Valor previsto (R$)"
         value={amount}
@@ -460,9 +872,33 @@ export default function Planejamento() {
         placeholder="0,00"
         keyboardType="numbers-and-punctuation"
       />
-
       <DateField label="Data prevista" value={date} onChange={setDate} />
-
+      {mode !== "new" && seriesId ? (
+        <>
+          <Muted>
+            Este previsto faz parte de uma série de meses. Aplicar a correção
+            em:
+          </Muted>
+          <View style={wrap}>
+            <Chip
+              label="Somente este"
+              selected={scope === "one"}
+              onPress={() => setScope("one")}
+            />
+            <Chip
+              label="Este e os seguintes"
+              selected={scope === "following"}
+              onPress={() => setScope("following")}
+            />
+          </View>
+          {scope === "following" ? (
+            <Muted>
+              Os meses seguintes recebem a mesma descrição, categoria, conta,
+              valor e dia. Os que já têm lançamento na conta não mudam.
+            </Muted>
+          ) : null}
+        </>
+      ) : null}
       {mode === "new" ? (
         <>
           <Field
@@ -474,139 +910,361 @@ export default function Planejamento() {
           {repeatPreview ? <Muted>{repeatPreview}</Muted> : null}
         </>
       ) : null}
-
       <ErrorText message={error} />
       <Btn label="Salvar" onPress={save} />
-      <Btn label="Cancelar" variant="outline" onPress={reset} />
+      <Btn label="Cancelar" variant="outline" onPress={resetForm} />
     </Card>
   );
+
+  const launchForm = launch ? (
+    <View
+      style={{
+        gap: 12,
+        borderTopWidth: 1,
+        borderTopColor: t.border,
+        paddingTop: 12,
+      }}
+    >
+      <Title>
+        Lançar{" "}
+        {typeMap.get(launch.type_id)?.effect === 1 ? "receita" : "despesa"} na
+        conta
+      </Title>
+      <Muted>Conta</Muted>
+      {activeAccounts.length === 0 ? (
+        <Muted>Cadastre uma conta primeiro.</Muted>
+      ) : (
+        <View style={wrap}>
+          {activeAccounts.map((a) => (
+            <Chip
+              key={a.id}
+              label={a.name}
+              selected={lAcc === a.id}
+              onPress={() => setLAcc(a.id)}
+            />
+          ))}
+        </View>
+      )}
+      <Field
+        label="Valor (R$)"
+        value={lAmount}
+        onChangeText={setLAmount}
+        keyboardType="numbers-and-punctuation"
+      />
+      <DateField label="Data" value={lDate} onChange={setLDate} />
+      <Field
+        label="Descrição (opcional)"
+        value={lDesc}
+        onChangeText={setLDesc}
+      />
+      <Muted>
+        O lançamento fica vinculado ao previsto e dá baixa nele. Valor menor
+        deixa o previsto como parcial.
+      </Muted>
+      <ErrorText message={error} />
+      <Btn
+        label="Confirmar lançamento"
+        onPress={saveLaunch}
+        disabled={activeAccounts.length === 0}
+      />
+      <Btn
+        label="Cancelar"
+        variant="outline"
+        onPress={() => {
+          setLaunch(null);
+          setError("");
+        }}
+      />
+    </View>
+  ) : null;
+
+  function renderItem(it: Item) {
+    if (it.pid && mode === it.pid) return <View key={it.key}>{formCard}</View>;
+    const st = statusOf(it);
+    const k = it.neg ? "− " : "";
+    return (
+      <View key={it.key}>
+        <View
+          style={
+            st.done
+              ? {
+                  backgroundColor: t.success + "1A",
+                  borderLeftWidth: 4,
+                  borderLeftColor: t.success,
+                  borderRadius: 8,
+                  paddingLeft: 8,
+                  marginTop: 4,
+                }
+              : undefined
+          }
+        >
+          <TapRow
+            onPress={() =>
+              setSheet({
+                title: it.title,
+                subtitle: `${it.sub} · ${st.text}`,
+                amount: `${k}${formatCents(it.planned)}${it.done > 0 ? ` · lançado ${formatCents(it.done)}` : ""}`,
+                actions: it.actions,
+              })
+            }
+          >
+            <View
+              style={{
+                flexDirection: "row",
+                justifyContent: "space-between",
+                gap: 12,
+              }}
+            >
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text
+                  style={{
+                    color: st.done ? t.success : t.text,
+                    fontWeight: "600",
+                  }}
+                >
+                  {it.title}
+                </Text>
+                <Muted>{it.sub}</Muted>
+              </View>
+              <View style={{ alignItems: "flex-end", gap: 2 }}>
+                <Text
+                  style={{
+                    color: st.done ? t.success : t.text,
+                    fontWeight: "700",
+                  }}
+                >
+                  {k}
+                  {formatCents(it.planned)}
+                </Text>
+                <Text
+                  style={{ color: st.color, fontSize: 13, fontWeight: "600" }}
+                >
+                  {st.text}
+                </Text>
+              </View>
+            </View>
+          </TapRow>
+        </View>
+        {launch && it.pid === launch.planned_entry_id ? launchForm : null}
+      </View>
+    );
+  }
+
+  const isCur = month === curMonth;
+
+  const nothingAtAll = blocks.every((b) => b.items.length === 0);
 
   return (
     <Screen>
       <MonthNav month={month} onChange={setMonth} />
 
-      <Card>
-        <Title>Previsto x realizado</Title>
-        {rec.planned !== 0 || rec.received !== 0 ? (
-          <View style={{ gap: 2 }}>
-            <Text style={{ color: t.text, fontWeight: "600" }}>
-              Terceiros e empréstimos (a receber − a pagar)
-            </Text>
-            <Muted>
-              Previsto {formatCents(rec.planned)} · Recebido{" "}
-              {formatCents(rec.received)}
-            </Muted>
-          </View>
-        ) : null}
-        {!hasAnything ? (
-          <Muted>Nada previsto nem lançado neste mês.</Muted>
-        ) : null}
-        {summary.rows.map(([id, v]) => (
-          <View key={id} style={{ gap: 2 }}>
-            <Text style={{ color: t.text, fontWeight: "600" }}>
-              {typeMap.get(id)?.name}{" "}
-              {typeMap.get(id)?.effect === 1 ? "(+)" : "(−)"}
-            </Text>
-            <Muted>
-              Previsto {formatCents(v.planned)} · Realizado{" "}
-              {formatCents(v.realized)}
-            </Muted>
-          </View>
-        ))}
-        {invoices.length > 0 ? (
-          <View style={{ gap: 2 }}>
-            <Text style={{ color: t.text, fontWeight: "600" }}>
-              Faturas de cartão (−)
-            </Text>
-            <Muted>
-              Previsto {formatCents(cardTotals.planned)} · Realizado{" "}
-              {formatCents(cardTotals.realized)}
-            </Muted>
-          </View>
-        ) : null}
-        {hasDeposits ? (
-          <View style={{ gap: 2 }}>
-            <Text style={{ color: t.text, fontWeight: "600" }}>
-              Aportes em reservas (−)
-            </Text>
-            <Muted>
-              Previsto {formatCents(depTotals.planned)} · Realizado{" "}
-              {formatCents(depTotals.realized)}
-            </Muted>
-          </View>
-        ) : null}
-        {hasAnything ? (
-          <View
-            style={{
-              gap: 2,
-              borderTopWidth: 1,
-              borderTopColor: t.border,
-              paddingTop: 8,
-            }}
-          >
-            <Text style={{ color: t.text, fontWeight: "700" }}>
-              Resultado (sobra do mês)
-            </Text>
-            <Muted>
-              Previsto {formatCents(plannedResult)} · Realizado{" "}
-              {formatCents(realizedResult)}
-            </Muted>
-          </View>
-        ) : null}
-        <Muted>
-          O realizado de cada previsto, fatura e aporte previsto conta no mês
-          dele, mesmo que seja pago em outra data. Aportes em reservas não são
-          despesa: o dinheiro continua seu.
-        </Muted>
-      </Card>
+      <Muted>
+        Visão do que vai acontecer. Itens lançados ficam em verde. O
+        acompanhamento do dia a dia é na conta bancária.
+      </Muted>
 
       {mode === "new" ? (
         formCard
       ) : (
         <Btn label="+ Novo previsto" onPress={openNew} />
       )}
-      {mode === null ? <ErrorText message={error} /> : null}
+      {mode === null && launch === null ? <ErrorText message={error} /> : null}
+
+      {nothingAtAll ? (
+        <Muted>Nada previsto para {monthLabel(month)}.</Muted>
+      ) : null}
+
+      {bal ? (
+        <Card>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() =>
+              setOpen((o) => ({ ...o, saldo: !(o.saldo ?? false) }))
+            }
+            style={{ flexDirection: "row", alignItems: "center", gap: 12 }}
+          >
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={{ color: t.text, fontWeight: "700", fontSize: 16 }}>
+                0 ·{" "}
+                {month === curMonth
+                  ? "Saldo atual das contas"
+                  : "Saldo inicial das contas"}
+              </Text>
+              <Muted>
+                {month === curMonth
+                  ? "Saldo atual das contas ativas (hoje)."
+                  : month < curMonth
+                    ? "Saldo das contas ativas no começo do mês."
+                    : `Saldo final projetado de ${monthLabel(addMonths(month, -1))}.`}{" "}
+                {accRows.length} {accRows.length === 1 ? "conta" : "contas"}.
+              </Muted>
+            </View>
+            <Text
+              style={{
+                color: bal.opening < 0 ? t.error : t.text,
+                fontWeight: "700",
+                fontSize: 16,
+              }}
+            >
+              {formatCents(bal.opening)}
+            </Text>
+            <Ionicons
+              name={open.saldo ? "chevron-up" : "chevron-down"}
+              size={18}
+              color={t.textMuted}
+            />
+          </Pressable>
+          {open.saldo ? (
+            <View style={{ gap: 2 }}>
+              {accRows.length === 0 ? (
+                <Muted>Nenhuma conta ativa.</Muted>
+              ) : null}
+              {accRows.map((a) => (
+                <TapRow key={a.id} onPress={go(`/contas/${a.id}`)}>
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      justifyContent: "space-between",
+                      gap: 12,
+                    }}
+                  >
+                    <Text style={{ color: t.text, fontWeight: "600" }}>
+                      {a.name}
+                    </Text>
+                    <Text
+                      style={{
+                        color: a.cents < 0 ? t.error : t.text,
+                        fontWeight: "700",
+                      }}
+                    >
+                      {formatCents(a.cents)}
+                    </Text>
+                  </View>
+                </TapRow>
+              ))}
+              {accAdj !== 0 ? (
+                <View
+                  style={{
+                    borderTopWidth: 1,
+                    borderTopColor: t.border,
+                    paddingVertical: 10,
+                    gap: 2,
+                  }}
+                >
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      justifyContent: "space-between",
+                      gap: 12,
+                    }}
+                  >
+                    <Text style={{ color: t.textMuted, flex: 1 }}>
+                      Movimento previsto até o início do mês
+                    </Text>
+                    <Text
+                      style={{
+                        color: accAdj < 0 ? t.error : t.success,
+                        fontWeight: "700",
+                      }}
+                    >
+                      {formatCents(accAdj)}
+                    </Text>
+                  </View>
+                  <Muted>
+                    O que ainda deve entrar e sair até lá, sem divisão por
+                    conta.
+                  </Muted>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+        </Card>
+      ) : null}
+
+      {blocks.map((b) => {
+        const s = tot(b.id);
+        const isOpen = open[b.id] ?? false;
+        return (
+          <Card key={b.id}>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setOpen((o) => ({ ...o, [b.id]: !isOpen }))}
+              style={{ flexDirection: "row", alignItems: "center", gap: 12 }}
+            >
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text
+                  style={{ color: t.text, fontWeight: "700", fontSize: 16 }}
+                >
+                  {b.title}
+                </Text>
+                <Muted>
+                  {b.items.length} {b.items.length === 1 ? "item" : "itens"} ·
+                  lançado {formatCents(s.done)} · falta {formatCents(s.rem)}
+                </Muted>
+              </View>
+              <Text
+                style={{
+                  color: b.id === "receitas" ? t.success : t.text,
+                  fontWeight: "700",
+                  fontSize: 16,
+                }}
+              >
+                {formatCents(s.planned)}
+              </Text>
+              <Ionicons
+                name={isOpen ? "chevron-up" : "chevron-down"}
+                size={18}
+                color={t.textMuted}
+              />
+            </Pressable>
+            {isOpen ? (
+              <View style={{ gap: 6 }}>
+                {b.note ? <Muted>{b.note}</Muted> : null}
+                {b.items.length === 0 ? (
+                  <Muted>Nenhum item neste mês.</Muted>
+                ) : null}
+                {b.items.map(renderItem)}
+              </View>
+            ) : null}
+          </Card>
+        );
+      })}
 
       <Card>
-        <Title>Previstos do mês</Title>
-        <Muted>Toque num item para ver as opções.</Muted>
-        {items.length === 0 ? <Muted>Nenhum previsto neste mês.</Muted> : null}
-        {items.map((i) => {
-          if (mode === i.planned_entry_id)
-            return <View key={i.planned_entry_id}>{formCard}</View>;
-          const st = statusOf(
-            i.planned_cents,
-            i.realized_cents,
-            i.transactions_count,
-          );
-          const diff = i.realized_cents - i.planned_cents;
-          const sub = `${formatDateBR(i.planned_date).slice(0, 5)} · ${typeMap.get(i.type_id)?.name}${
-            i.category_id ? ` · ${catMap.get(i.category_id)?.name}` : ""
-          }${i.account_id ? ` · ${accMap.get(i.account_id)?.name}` : ""}`;
-          return (
-            <TapRow
-              key={i.planned_entry_id}
-              onPress={() =>
-                setSheet({
-                  title: i.description,
-                  subtitle: `${sub} · ${st.text}`,
-                  amount: `Previsto ${formatCents(i.planned_cents)}`,
-                  actions: [
-                    {
-                      label: "Corrigir",
-                      icon: "create-outline",
-                      onPress: () => edit(i),
-                    },
-                    {
-                      label: "Excluir",
-                      icon: "trash-outline",
-                      danger: true,
-                      onPress: () => remove(i),
-                    },
-                  ],
-                })
-              }
+        <Title>7 · Resultado e saldo final</Title>
+        {bal && isCur ? (
+          <>
+            <View
+              style={{ flexDirection: "row", justifyContent: "space-between" }}
             >
+              <Text style={{ color: t.textMuted }}>
+                0 · Saldo atual das contas
+              </Text>
+              <Text style={{ color: t.text, fontWeight: "600" }}>
+                {formatCents(bal.opening)}
+              </Text>
+            </View>
+            <View
+              style={{ flexDirection: "row", justifyContent: "space-between" }}
+            >
+              <Text style={{ color: t.textMuted }}>
+                (+) Falta receber (bloco 1)
+              </Text>
+              <Text style={{ color: t.success, fontWeight: "600" }}>
+                {formatCents(R.rem)}
+              </Text>
+            </View>
+            <View
+              style={{ flexDirection: "row", justifyContent: "space-between" }}
+            >
+              <Text style={{ color: t.textMuted }}>
+                (−) Falta pagar (blocos 2 a 6)
+              </Text>
+              <Text style={{ color: t.error, fontWeight: "600" }}>
+                − {formatCents(D.rem)}
+              </Text>
+            </View>
+            {Math.abs(bal.final - (bal.opening + R.rem - D.rem)) > 0 ? (
               <View
                 style={{
                   flexDirection: "row",
@@ -614,309 +1272,254 @@ export default function Planejamento() {
                   gap: 12,
                 }}
               >
-                <View style={{ flex: 1, gap: 2 }}>
-                  <Text
-                    style={{ color: t.text, fontWeight: "700", fontSize: 16 }}
-                  >
-                    {i.description}
-                  </Text>
-                  <Muted>{sub}</Muted>
-                </View>
-                <Text style={{ color: st.color, fontWeight: "700" }}>
-                  {st.text}
+                <Text style={{ color: t.textMuted, flex: 1 }}>
+                  Diferença fora do planejamento
+                </Text>
+                <Text style={{ color: t.text, fontWeight: "600" }}>
+                  {formatCents(bal.final - (bal.opening + R.rem - D.rem))}
+                </Text>
+              </View>
+            ) : null}
+            <View
+              style={{
+                borderTopWidth: 1,
+                borderTopColor: t.border,
+                paddingTop: 8,
+                gap: 6,
+              }}
+            >
+              <View
+                style={{
+                  flexDirection: "row",
+                  justifyContent: "space-between",
+                }}
+              >
+                <Text
+                  style={{ color: t.text, fontWeight: "700", fontSize: 16 }}
+                >
+                  Saldo projetado ao fim do mês
+                </Text>
+                <Text
+                  style={{
+                    color: bal.final < 0 ? t.error : t.text,
+                    fontWeight: "700",
+                    fontSize: 16,
+                  }}
+                >
+                  {formatCents(bal.final)}
                 </Text>
               </View>
               <Muted>
-                Previsto {formatCents(i.planned_cents)} · Realizado{" "}
-                {formatCents(i.realized_cents)}
-                {i.transactions_count > 0
-                  ? ` · Diferença ${diff > 0 ? "+" : diff < 0 ? "−" : ""}${formatCents(Math.abs(diff))}`
-                  : ""}
+                É o saldo inicial de {monthLabel(addMonths(month, 1))}.
               </Muted>
-            </TapRow>
-          );
-        })}
-      </Card>
-
-      {invoices.length > 0 ? (
-        <Card>
-          <Title>Faturas de cartão</Title>
-          {invoices.map((inv) => {
-            const st = invoiceStatus(inv);
-            const diff = inv.paid_cents - inv.total_cents;
-            const sub = `Fecha ${formatDateBR(inv.closing_date).slice(0, 5)} · vence ${formatDateBR(inv.due_date)}`;
-            return (
-              <TapRow
-                key={`${inv.card_id}-${inv.due_date}`}
-                onPress={() =>
-                  setSheet({
-                    title: `Fatura ${inv.card_name}`,
-                    subtitle: `${sub} · ${st.text}`,
-                    amount: formatCents(inv.total_cents),
-                    actions: [
-                      {
-                        label: "Abrir cartão",
-                        icon: "card-outline",
-                        onPress: () =>
-                          router.push(`/cartoes/${inv.card_id}` as Href),
-                      },
-                    ],
-                  })
-                }
-              >
-                <View
-                  style={{
-                    flexDirection: "row",
-                    justifyContent: "space-between",
-                    gap: 12,
-                  }}
-                >
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <Text
-                      style={{ color: t.text, fontWeight: "700", fontSize: 16 }}
-                    >
-                      Fatura {inv.card_name}
-                    </Text>
-                    <Muted>{sub}</Muted>
-                  </View>
-                  <Text style={{ color: st.color, fontWeight: "700" }}>
-                    {st.text}
-                  </Text>
-                </View>
-                <Muted>
-                  Previsto {formatCents(inv.total_cents)} · Pago{" "}
-                  {formatCents(inv.paid_cents)}
-                  {inv.paid_cents > 0
-                    ? ` · Diferença ${diff > 0 ? "+" : diff < 0 ? "−" : ""}${formatCents(Math.abs(diff))}`
-                    : ""}
-                </Muted>
-              </TapRow>
-            );
-          })}
-        </Card>
-      ) : null}
-
-      {deposits.length > 0 ? (
-        <Card>
-          <Title>Aportes em reservas</Title>
-          {deposits.map((d) => {
-            const st = statusOf(
-              d.planned_cents,
-              d.realized_cents,
-              d.movements_count,
-            );
-            const diff = d.realized_cents - d.planned_cents;
-            const sub = `${formatDateBR(d.planned_date).slice(0, 5)} · ${resMap.get(d.reserve_id) ?? "Reserva"}${
-              d.account_id ? ` · ${accMap.get(d.account_id)?.name ?? ""}` : ""
-            }`;
-            return (
-              <TapRow
-                key={d.planned_deposit_id}
-                onPress={() =>
-                  setSheet({
-                    title: d.description,
-                    subtitle: `${sub} · ${st.text}`,
-                    amount: `Previsto ${formatCents(d.planned_cents)}`,
-                    actions: [
-                      {
-                        label: "Abrir Reservas",
-                        icon: "trending-up-outline",
-                        onPress: () => router.push("/reservas" as Href),
-                      },
-                    ],
-                  })
-                }
-              >
-                <View
-                  style={{
-                    flexDirection: "row",
-                    justifyContent: "space-between",
-                    gap: 12,
-                  }}
-                >
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <Text
-                      style={{ color: t.text, fontWeight: "700", fontSize: 16 }}
-                    >
-                      {d.description}
-                    </Text>
-                    <Muted>{sub}</Muted>
-                  </View>
-                  <Text style={{ color: st.color, fontWeight: "700" }}>
-                    {st.text}
-                  </Text>
-                </View>
-                <Muted>
-                  Previsto {formatCents(d.planned_cents)} · Realizado{" "}
-                  {formatCents(d.realized_cents)}
-                  {d.movements_count > 0
-                    ? ` · Diferença ${diff > 0 ? "+" : diff < 0 ? "−" : ""}${formatCents(Math.abs(diff))}`
-                    : ""}
-                </Muted>
-              </TapRow>
-            );
-          })}
-        </Card>
-      ) : null}
-
-      {invoices.length > 0 ? <Title>Faturas de cartão</Title> : null}
-      {invoices.map((inv) => {
-        const st = invoiceStatus(inv);
-        const diff = inv.paid_cents - inv.total_cents;
-        return (
-          <Card key={`${inv.card_id}-${inv.due_date}`}>
+            </View>
             <View
               style={{
-                flexDirection: "row",
-                justifyContent: "space-between",
-                gap: 12,
+                borderTopWidth: 1,
+                borderTopColor: t.border,
+                paddingTop: 8,
+                gap: 6,
               }}
             >
-              <View style={{ flex: 1, gap: 2 }}>
-                <Text
-                  style={{ color: t.text, fontWeight: "700", fontSize: 16 }}
-                >
-                  Fatura {inv.card_name}
-                </Text>
-                <Muted>
-                  Fecha {formatDateBR(inv.closing_date).slice(0, 5)} · vence{" "}
-                  {formatDateBR(inv.due_date)}
-                </Muted>
-              </View>
-              <Text style={{ color: st.color, fontWeight: "700" }}>
-                {st.text}
-              </Text>
-            </View>
-            <Muted>
-              Previsto {formatCents(inv.total_cents)} · Pago{" "}
-              {formatCents(inv.paid_cents)}
-              {inv.paid_cents > 0
-                ? ` · Diferença ${diff > 0 ? "+" : diff < 0 ? "−" : ""}${formatCents(Math.abs(diff))}`
-                : ""}
-            </Muted>
-            <View style={wrap}>
-              <Btn
-                small
-                variant="outline"
-                label="Abrir cartão"
-                onPress={() => router.push(`/cartoes/${inv.card_id}` as Href)}
-              />
-            </View>
-          </Card>
-        );
-      })}
-
-      {deposits.length > 0 ? <Title>Aportes em reservas</Title> : null}
-      {deposits.map((d) => {
-        const st = statusOf(
-          d.planned_cents,
-          d.realized_cents,
-          d.movements_count,
-        );
-        const diff = d.realized_cents - d.planned_cents;
-        return (
-          <Card key={d.planned_deposit_id}>
-            <View
-              style={{
-                flexDirection: "row",
-                justifyContent: "space-between",
-                gap: 12,
-              }}
-            >
-              <View style={{ flex: 1, gap: 2 }}>
-                <Text
-                  style={{ color: t.text, fontWeight: "700", fontSize: 16 }}
-                >
-                  {d.description}
-                </Text>
-                <Muted>
-                  {formatDateBR(d.planned_date).slice(0, 5)} ·{" "}
-                  {resMap.get(d.reserve_id) ?? "Reserva"}
-                  {d.account_id
-                    ? ` · ${accMap.get(d.account_id)?.name ?? ""}`
-                    : ""}
-                </Muted>
-              </View>
-              <Text style={{ color: st.color, fontWeight: "700" }}>
-                {st.text}
-              </Text>
-            </View>
-            <Muted>
-              Previsto {formatCents(d.planned_cents)} · Realizado{" "}
-              {formatCents(d.realized_cents)}
-              {d.movements_count > 0
-                ? ` · Diferença ${diff > 0 ? "+" : diff < 0 ? "−" : ""}${formatCents(Math.abs(diff))}`
-                : ""}
-            </Muted>
-            <View style={wrap}>
-              <Btn
-                small
-                variant="outline"
-                label="Abrir reservas"
-                onPress={() => router.push("/reservas" as Href)}
-              />
-            </View>
-          </Card>
-        );
-      })}
-
-      <ReceberMes month={month} onTotals={setRec} />
-      {freeDeposits.length > 0 ? (
-        <Card>
-          <Title>Aportes sem previsão</Title>
-          {freeDeposits.map((d) => (
-            <View
-              key={d.id}
-              style={{
-                flexDirection: "row",
-                justifyContent: "space-between",
-                gap: 12,
-              }}
-            >
-              <Text style={{ color: t.text, flex: 1 }}>
-                {formatDateBR(d.date).slice(0, 5)} ·{" "}
-                {resMap.get(d.reserve_id) ?? "Reserva"}
-                {d.description ? ` · ${d.description}` : ""}
-              </Text>
-              <Text style={{ color: t.text, fontWeight: "600" }}>
-                {formatCents(d.amount_cents)}
-              </Text>
-            </View>
-          ))}
-        </Card>
-      ) : null}
-
-      {unplanned.length > 0 ? (
-        <Card>
-          <Title>Lançado sem previsão</Title>
-          {unplanned.map((u) => {
-            const tp = typeMap.get(u.type_id);
-            return (
+              <Muted>Resultado do mês inteiro (informativo)</Muted>
               <View
-                key={u.id}
                 style={{
                   flexDirection: "row",
                   justifyContent: "space-between",
-                  gap: 12,
                 }}
               >
-                <Text style={{ color: t.text, flex: 1 }}>
-                  {formatDateBR(u.date).slice(0, 5)} ·{" "}
-                  {u.description || tp?.name}
-                </Text>
+                <Text style={{ color: t.textMuted }}>Orçado</Text>
                 <Text
                   style={{
-                    color: tp?.effect === -1 ? t.error : t.success,
+                    color: resPlanned < 0 ? t.error : t.text,
                     fontWeight: "600",
                   }}
                 >
-                  {tp?.effect === -1 ? "−" : "+"} {formatCents(u.amount_cents)}
+                  {formatCents(resPlanned)}
                 </Text>
               </View>
-            );
-          })}
-        </Card>
-      ) : null}
+              <View
+                style={{
+                  flexDirection: "row",
+                  justifyContent: "space-between",
+                }}
+              >
+                <Text style={{ color: t.textMuted }}>Realizado</Text>
+                <Text
+                  style={{
+                    color: resDone < 0 ? t.error : t.success,
+                    fontWeight: "600",
+                  }}
+                >
+                  {formatCents(resDone)}
+                </Text>
+              </View>
+              <View
+                style={{
+                  flexDirection: "row",
+                  justifyContent: "space-between",
+                }}
+              >
+                <Text style={{ color: t.textMuted }}>Projetado</Text>
+                <Text
+                  style={{
+                    color: resProjected < 0 ? t.error : t.text,
+                    fontWeight: "600",
+                  }}
+                >
+                  {formatCents(resProjected)}
+                </Text>
+              </View>
+            </View>
+          </>
+        ) : (
+          <>
+            {bal ? (
+              <View
+                style={{
+                  flexDirection: "row",
+                  justifyContent: "space-between",
+                }}
+              >
+                <Text style={{ color: t.textMuted }}>0 · Saldo inicial</Text>
+                <Text style={{ color: t.text, fontWeight: "600" }}>
+                  {formatCents(bal.opening)}
+                </Text>
+              </View>
+            ) : null}
+            <View
+              style={{ flexDirection: "row", justifyContent: "space-between" }}
+            >
+              <Text style={{ color: t.textMuted }}>1 · Receitas orçadas</Text>
+              <Text style={{ color: t.success, fontWeight: "600" }}>
+                {formatCents(R.planned)}
+              </Text>
+            </View>
+            <View
+              style={{ flexDirection: "row", justifyContent: "space-between" }}
+            >
+              <Text style={{ color: t.textMuted }}>
+                2 a 6 · Despesas orçadas
+              </Text>
+              <Text style={{ color: t.error, fontWeight: "600" }}>
+                − {formatCents(D.planned)}
+              </Text>
+            </View>
+            <View
+              style={{
+                borderTopWidth: 1,
+                borderTopColor: t.border,
+                paddingTop: 8,
+                gap: 6,
+              }}
+            >
+              <View
+                style={{
+                  flexDirection: "row",
+                  justifyContent: "space-between",
+                }}
+              >
+                <Text style={{ color: t.text, fontWeight: "700" }}>
+                  Resultado orçado
+                </Text>
+                <Text
+                  style={{
+                    color: resPlanned < 0 ? t.error : t.text,
+                    fontWeight: "700",
+                  }}
+                >
+                  {formatCents(resPlanned)}
+                </Text>
+              </View>
+              <View
+                style={{
+                  flexDirection: "row",
+                  justifyContent: "space-between",
+                }}
+              >
+                <Text style={{ color: t.text, fontWeight: "700" }}>
+                  Resultado realizado
+                </Text>
+                <Text
+                  style={{
+                    color: resDone < 0 ? t.error : t.success,
+                    fontWeight: "700",
+                  }}
+                >
+                  {formatCents(resDone)}
+                </Text>
+              </View>
+              <View
+                style={{
+                  flexDirection: "row",
+                  justifyContent: "space-between",
+                }}
+              >
+                <Text style={{ color: t.text, fontWeight: "700" }}>
+                  Resultado projetado
+                </Text>
+                <Text
+                  style={{
+                    color: resProjected < 0 ? t.error : t.text,
+                    fontWeight: "700",
+                  }}
+                >
+                  {formatCents(resProjected)}
+                </Text>
+              </View>
+            </View>
+            {bal ? (
+              <View
+                style={{
+                  borderTopWidth: 1,
+                  borderTopColor: t.border,
+                  paddingTop: 8,
+                  gap: 6,
+                }}
+              >
+                {Math.abs(bal.final - (bal.opening + resProjected)) > 0 ? (
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      justifyContent: "space-between",
+                      gap: 12,
+                    }}
+                  >
+                    <Text style={{ color: t.textMuted, flex: 1 }}>
+                      Movimentos fora do planejamento
+                    </Text>
+                    <Text style={{ color: t.text, fontWeight: "600" }}>
+                      {formatCents(bal.final - (bal.opening + resProjected))}
+                    </Text>
+                  </View>
+                ) : null}
+                <View
+                  style={{
+                    flexDirection: "row",
+                    justifyContent: "space-between",
+                  }}
+                >
+                  <Text
+                    style={{ color: t.text, fontWeight: "700", fontSize: 16 }}
+                  >
+                    Saldo final do mês
+                  </Text>
+                  <Text
+                    style={{
+                      color: bal.final < 0 ? t.error : t.text,
+                      fontWeight: "700",
+                      fontSize: 16,
+                    }}
+                  >
+                    {formatCents(bal.final)}
+                  </Text>
+                </View>
+                <Muted>É o saldo inicial do mês seguinte.</Muted>
+              </View>
+            ) : null}
+          </>
+        )}
+      </Card>
 
       <ActionSheet sheet={sheet} onClose={() => setSheet(null)} />
     </Screen>
