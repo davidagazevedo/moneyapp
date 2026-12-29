@@ -134,7 +134,10 @@ function firstDueMonth(card: CardRow, iso: string): string {
 
 export default function CartaoDetalhe() {
   const t = useTheme();
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, month: focusMonth } = useLocalSearchParams<{
+    id: string;
+    month?: string;
+  }>();
 
   const [loaded, setLoaded] = useState(false);
   const [card, setCard] = useState<CardRow | null>(null);
@@ -1134,7 +1137,8 @@ export default function CartaoDetalhe() {
       ) : null}
 
       {visible.map((inv) => {
-        const isOpen = open[inv.due_month] ?? inv.due_month === nextKey;
+        const isOpen =
+          open[inv.due_month] ?? inv.due_month === (focusMonth ?? nextKey);
         const st = statusOf(inv);
         const remaining = inv.total_cents - inv.paid_cents;
         const settled = inv.paid_cents > 0 && remaining <= 0;
