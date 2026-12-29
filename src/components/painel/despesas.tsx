@@ -1,22 +1,22 @@
 import { MonthNav } from "@/components/month-nav";
 import { Card, ErrorText, Muted, Title } from "@/components/ui";
 import {
-    ExpenseAll,
-    loadExpenseAll,
-    ORIGIN_LABEL,
-    ORIGINS,
+  ExpenseAll,
+  loadExpenseAll,
+  ORIGIN_LABEL,
+  ORIGINS,
 } from "@/expense-data";
 import { useTheme } from "@/theme";
 import {
-    addMonths,
-    formatCents,
-    friendlyError,
-    monthLabel,
-    monthStartISO,
-    todayISO,
+  addMonths,
+  formatCents,
+  friendlyError,
+  monthLabel,
+  monthStartISO,
+  todayISO,
 } from "@/utils";
 import { useEffect, useMemo, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
 import Svg, { Circle, Path } from "react-native-svg";
 
 const BLUE = "#3B82F6";
@@ -40,6 +40,8 @@ const R = 100;
 const HOLE = 52;
 const C = SIZE / 2;
 const SPAN = 3; // meses antes e depois
+const LEGEND_ROW = 38; // altura aproximada de cada linha da legenda
+const LEGEND_VISIBLE = 5;
 
 function shortLabel(iso: string): string {
   const [y, m] = iso.split("-").map(Number);
@@ -201,7 +203,12 @@ export function Despesas() {
             </View>
           </View>
 
-          <View style={{ gap: 2 }}>
+          <ScrollView
+            nestedScrollEnabled
+            showsVerticalScrollIndicator
+            style={{ maxHeight: LEGEND_ROW * LEGEND_VISIBLE }}
+            contentContainerStyle={{ gap: 2 }}
+          >
             {slices.map((s) => {
               const on = cat === s.key;
               return (
@@ -256,7 +263,13 @@ export function Despesas() {
                 </Pressable>
               );
             })}
-          </View>
+          </ScrollView>
+          {slices.length > LEGEND_VISIBLE ? (
+            <Muted>
+              Mostrando {LEGEND_VISIBLE} de {slices.length} categorias. Role a
+              lista para ver as demais.
+            </Muted>
+          ) : null}
         </>
       ) : null}
 
