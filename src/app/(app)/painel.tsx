@@ -1,3 +1,4 @@
+import { AlertaSaldo } from "@/components/alerta-saldo";
 import { Despesas } from "@/components/painel/despesas";
 import { Tabela } from "@/components/painel/tabela";
 import { Card, Chip, ErrorText, Muted, Screen, Title } from "@/components/ui";
@@ -253,6 +254,8 @@ export default function Painel() {
   return (
     <Screen>
       <ErrorText message={error} />
+
+      <AlertaSaldo />
 
       <Card>
         <Title>Alertas</Title>

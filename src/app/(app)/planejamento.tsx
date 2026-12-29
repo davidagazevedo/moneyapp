@@ -4,6 +4,7 @@ import {
   SheetState,
   TapRow,
 } from "@/components/actions";
+import { AlertaSaldo } from "@/components/alerta-saldo";
 import { DateField } from "@/components/date-field";
 import { MonthNav } from "@/components/month-nav";
 import {
@@ -1001,6 +1002,7 @@ export default function Planejamento() {
 
   return (
     <Screen>
+      <AlertaSaldo />
       <MonthNav month={month} onChange={setMonth} />
 
       <Muted>
