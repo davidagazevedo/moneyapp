@@ -17,6 +17,7 @@ import {
   Screen,
   Title,
 } from "@/components/ui";
+import { Agg, BLOCK_IDS, loadPlanningData, PlanData } from "@/planning-data";
 import { useTheme } from "@/theme";
 import {
   addMonths,
@@ -104,18 +105,13 @@ type Item = {
 type Block = { id: string; title: string; items: Item[]; note?: string };
 
 const wrap = { flexDirection: "row", flexWrap: "wrap", gap: 8 } as const;
+const ZERO: Agg = { planned: 0, done: 0, rem: 0 };
 
 function uuid4(): string {
   return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
     const r = (Math.random() * 16) | 0;
     return (c === "x" ? r : (r & 0x3) | 0x8).toString(16);
   });
-}
-
-function monthsFromNowInclusive(month: string): number {
-  const [y, m] = month.split("-").map(Number);
-  const [cy, cm] = monthStartISO(todayISO()).split("-").map(Number);
-  return (y - cy) * 12 + (m - cm) + 1;
 }
 
 export default function Planejamento() {
@@ -141,13 +137,7 @@ export default function Planejamento() {
   const [deps, setDeps] = useState<Dep[]>([]);
   const [resNames, setResNames] = useState<Map<string, string>>(new Map());
   const [resBalance, setResBalance] = useState(0);
-  const [bal, setBal] = useState<{ opening: number; final: number } | null>(
-    null,
-  );
-  const [accRows, setAccRows] = useState<
-    { id: string; name: string; cents: number }[]
-  >([]);
-  const [accAdj, setAccAdj] = useState(0);
+  const [data, setData] = useState<PlanData | null>(null);
   const [error, setError] = useState("");
   const [sheet, setSheet] = useState<SheetState>(null);
   const [open, setOpen] = useState<Record<string, boolean>>(
@@ -293,65 +283,14 @@ export default function Planejamento() {
         .reduce((s, x) => s + x.balance_cents, 0),
     );
 
-    // saldo inicial e final do mês
-    setBal(null);
-    setAccRows([]);
-    setAccAdj(0);
-    const ex = await supabase.rpc("dashboard_month_accounts", {
-      p_month: month,
-    });
-    if (ex.error) return setError(friendlyError(ex.error));
-    const act = (
-      (ex.data ?? []) as {
-        account_id: string;
-        name: string;
-        archived: boolean;
-        opening_cents: number;
-        closing_cents: number;
-      }[]
-    ).filter((a) => !a.archived);
-    const openAcc = act.reduce((s, a) => s + a.opening_cents, 0);
-    const ab = await supabase
-      .from("account_balances")
-      .select("account_id,name,balance_cents,archived");
-    if (ab.error) return setError(friendlyError(ab.error));
-    const nowRows = (
-      ab.data as {
-        account_id: string;
-        name: string;
-        balance_cents: number;
-        archived: boolean;
-      }[]
-    )
-      .filter((a) => !a.archived)
-      .map((a) => ({ id: a.account_id, name: a.name, cents: a.balance_cents }));
-    const nowBal = nowRows.reduce((s, a) => s + a.cents, 0);
-    const closeAcc = act.reduce((s, a) => s + a.closing_cents, 0);
-    if (month < curMonth) {
-      setAccRows(
-        act.map((a) => ({
-          id: a.account_id,
-          name: a.name,
-          cents: a.opening_cents,
-        })),
-      );
-      setBal({ opening: openAcc, final: closeAcc });
-      return;
+    // totais, resultado e saldos: mesma função usada pela tabela do Painel
+    try {
+      setData(await loadPlanningData(month, 1, true));
+    } catch (e) {
+      setData(null);
+      setError(friendlyError({ message: String((e as Error).message ?? e) }));
     }
-    const n = monthsFromNowInclusive(month);
-    if (n < 1 || n > 120) return;
-    const pr = await supabase.rpc("dashboard_projection", { p_months: n });
-    if (pr.error) return setError(friendlyError(pr.error));
-    const rows = (pr.data ?? []) as { month: string; balance_cents: number }[];
-    const here = rows.find((r) => r.month === month);
-    if (!here) return;
-    const prev = rows.find((r) => r.month === addMonths(month, -1));
-    const opening =
-      month === curMonth ? nowBal : prev ? prev.balance_cents : openAcc;
-    setAccRows(nowRows);
-    setAccAdj(opening - nowBal);
-    setBal({ opening, final: here.balance_cents });
-  }, [month, curMonth]);
+  }, [month]);
 
   useEffect(() => {
     load();
@@ -395,10 +334,10 @@ export default function Planejamento() {
     setAccountId(null);
     setAmount("");
     setRepeat("1");
-    setDate(formatDateBR(defaultDateFor(month)));
-    setError("");
     setSeriesId(null);
     setScope("one");
+    setDate(formatDateBR(defaultDateFor(month)));
+    setError("");
   }
 
   function openNew() {
@@ -556,7 +495,7 @@ export default function Planejamento() {
     load();
   }
 
-  // ---------- montagem dos blocos ----------
+  // ---------- itens de cada bloco ----------
   function go(href: string): () => void {
     return () => router.push(href as Href);
   }
@@ -764,35 +703,22 @@ export default function Planejamento() {
     },
   ];
 
-  function sums(items: Item[]) {
-    let planned = 0;
-    let done = 0;
-    let rem = 0;
-    for (const x of items) {
-      const k = x.neg ? -1 : 1;
-      planned += k * x.planned;
-      done += k * x.done;
-      rem += k * Math.max(x.planned - x.done, 0);
-    }
-    return { planned, done, rem };
-  }
-
-  const totals = blocks.map((b) => ({ id: b.id, ...sums(b.items) }));
-  const tot = (id: string) => totals.find((x) => x.id === id)!;
-  const R = tot("receitas");
-  const D = totals
-    .filter((x) => x.id !== "receitas")
-    .reduce(
-      (s, x) => ({
-        planned: s.planned + x.planned,
-        done: s.done + x.done,
-        rem: s.rem + x.rem,
-      }),
-      { planned: 0, done: 0, rem: 0 },
-    );
-  const resPlanned = R.planned - D.planned;
-  const resDone = R.done - D.done;
-  const resProjected = R.done + R.rem - (D.done + D.rem);
+  // ---------- totais: vêm da função única (a mesma da tabela do Painel) ----------
+  const agg = (id: string): Agg =>
+    data?.blocks[id as (typeof BLOCK_IDS)[number]]?.[0] ?? ZERO;
+  const R = agg("receitas");
+  const resPlanned = data?.resPlanned[0] ?? 0;
+  const resDone = data?.resDone[0] ?? 0;
+  const resProjected = data?.resProjected[0] ?? 0;
+  const resRem = data?.resRem[0] ?? 0;
+  const Dplanned = R.planned - resPlanned;
+  const Drem = R.rem - resRem;
+  const bal = data?.hasBalance
+    ? { opening: data.opening[0], final: data.final[0], other: data.other[0] }
+    : null;
+  const accRows = data?.accRows ?? [];
+  const accAdj = data?.accAdj ?? 0;
+  const isCur = month === curMonth;
 
   function statusOf(it: Item) {
     if (it.planned > 0 && it.done >= it.planned)
@@ -1064,8 +990,6 @@ export default function Planejamento() {
     );
   }
 
-  const isCur = month === curMonth;
-
   const nothingAtAll = blocks.every((b) => b.items.length === 0);
 
   return (
@@ -1100,12 +1024,10 @@ export default function Planejamento() {
             <View style={{ flex: 1, gap: 2 }}>
               <Text style={{ color: t.text, fontWeight: "700", fontSize: 16 }}>
                 0 ·{" "}
-                {month === curMonth
-                  ? "Saldo atual das contas"
-                  : "Saldo inicial das contas"}
+                {isCur ? "Saldo atual das contas" : "Saldo inicial das contas"}
               </Text>
               <Muted>
-                {month === curMonth
+                {isCur
                   ? "Saldo atual das contas ativas (hoje)."
                   : month < curMonth
                     ? "Saldo das contas ativas no começo do mês."
@@ -1196,7 +1118,7 @@ export default function Planejamento() {
       ) : null}
 
       {blocks.map((b) => {
-        const s = tot(b.id);
+        const s = agg(b.id);
         const isOpen = open[b.id] ?? false;
         return (
           <Card key={b.id}>
@@ -1275,10 +1197,10 @@ export default function Planejamento() {
                 (−) Falta pagar (blocos 2 a 6)
               </Text>
               <Text style={{ color: t.error, fontWeight: "600" }}>
-                − {formatCents(D.rem)}
+                − {formatCents(Drem)}
               </Text>
             </View>
-            {Math.abs(bal.final - (bal.opening + R.rem - D.rem)) > 0 ? (
+            {bal.other !== 0 ? (
               <View
                 style={{
                   flexDirection: "row",
@@ -1287,10 +1209,10 @@ export default function Planejamento() {
                 }}
               >
                 <Text style={{ color: t.textMuted, flex: 1 }}>
-                  Diferença fora do planejamento
+                  Outros movimentos
                 </Text>
                 <Text style={{ color: t.text, fontWeight: "600" }}>
-                  {formatCents(bal.final - (bal.opening + R.rem - D.rem))}
+                  {formatCents(bal.other)}
                 </Text>
               </View>
             ) : null}
@@ -1416,7 +1338,7 @@ export default function Planejamento() {
                 2 a 6 · Despesas orçadas
               </Text>
               <Text style={{ color: t.error, fontWeight: "600" }}>
-                − {formatCents(D.planned)}
+                − {formatCents(Dplanned)}
               </Text>
             </View>
             <View
@@ -1491,7 +1413,7 @@ export default function Planejamento() {
                   gap: 6,
                 }}
               >
-                {Math.abs(bal.final - (bal.opening + resProjected)) > 0 ? (
+                {bal.other !== 0 ? (
                   <View
                     style={{
                       flexDirection: "row",
@@ -1503,7 +1425,7 @@ export default function Planejamento() {
                       Movimentos fora do planejamento
                     </Text>
                     <Text style={{ color: t.text, fontWeight: "600" }}>
-                      {formatCents(bal.final - (bal.opening + resProjected))}
+                      {formatCents(bal.other)}
                     </Text>
                   </View>
                 ) : null}
