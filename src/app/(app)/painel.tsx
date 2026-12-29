@@ -1,3 +1,4 @@
+import { Despesas } from "@/components/painel/despesas";
 import { Tabela } from "@/components/painel/tabela";
 import { Card, Chip, ErrorText, Muted, Screen, Title } from "@/components/ui";
 import { useTheme } from "@/theme";
@@ -554,6 +555,7 @@ export default function Painel() {
         )}
       </Card>
       <Tabela />
+      <Despesas />
     </Screen>
   );
 }
