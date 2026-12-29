@@ -34,7 +34,7 @@ import {
   todayISO,
 } from "@/utils";
 import { Ionicons } from "@expo/vector-icons";
-import { Href, useRouter } from "expo-router";
+import { Href, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { supabase } from "../../../lib/supabase";
@@ -121,8 +121,13 @@ function monthsFromNowInclusive(month: string): number {
 export default function Planejamento() {
   const t = useTheme();
   const router = useRouter();
+  const params = useLocalSearchParams<{ month?: string; block?: string }>();
   const curMonth = monthStartISO(todayISO());
-  const [month, setMonth] = useState(curMonth);
+  const [month, setMonth] = useState(
+    params.month && /^\d{4}-\d{2}-01$/.test(params.month)
+      ? params.month
+      : curMonth,
+  );
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [types, setTypes] = useState<TType[]>([]);
   const [cats, setCats] = useState<Cat[]>([]);
@@ -145,7 +150,9 @@ export default function Planejamento() {
   const [accAdj, setAccAdj] = useState(0);
   const [error, setError] = useState("");
   const [sheet, setSheet] = useState<SheetState>(null);
-  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [open, setOpen] = useState<Record<string, boolean>>(
+    params.block ? { [params.block]: true } : {},
+  );
 
   // formulário de previsto. mode: null | "new" | id em edição
   const [mode, setMode] = useState<string | null>(null);
@@ -349,6 +356,13 @@ export default function Planejamento() {
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    if (params.month && /^\d{4}-\d{2}-01$/.test(params.month))
+      setMonth(params.month);
+    if (params.block)
+      setOpen((o) => ({ ...o, [params.block as string]: true }));
+  }, [params.month, params.block]);
 
   useEffect(() => {
     if (mode === null) setDate(formatDateBR(defaultDateFor(month)));
