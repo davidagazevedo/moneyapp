@@ -33,6 +33,10 @@ export type PlanData = {
   other: number[];
   accRows: AccRow[];
   accAdj: number;
+  // saldo atual das reservas e investimentos ativos
+  resNow: number;
+  // só no mês corrente e só com withReserves ligado; nos demais meses fica 0
+  resFinal: number[];
 };
 
 type Res<T> = {
@@ -74,6 +78,7 @@ export async function loadPlanningData(
   startMonth: string,
   count: number,
   withBalance: boolean,
+  withReserves = false,
 ): Promise<PlanData> {
   const months = Array.from({ length: count }, (_, k) =>
     addMonths(startMonth, k),
@@ -242,6 +247,8 @@ export async function loadPlanningData(
     other: months.map(() => 0),
     accRows: [],
     accAdj: 0,
+    resNow: 0,
+    resFinal: months.map(() => 0),
   };
   if (!withBalance) return out;
 
@@ -254,18 +261,20 @@ export async function loadPlanningData(
   const pastIdx = months
     .map((m, i) => (m < cur ? i : -1))
     .filter((i) => i >= 0);
-  const [pr, ab, ...past] = await Promise.all([
+  const [pr, ab, rb, ...past] = await Promise.all([
     futureCount > 0
       ? supabase.rpc("dashboard_projection", { p_months: futureCount })
       : Promise.resolve({ data: [], error: null }),
     supabase
       .from("account_balances")
       .select("account_id,name,balance_cents,archived"),
+    supabase.from("reserve_balances").select("balance_cents,archived"),
     ...pastIdx.map((i) =>
       supabase.rpc("dashboard_month_accounts", { p_month: months[i] }),
     ),
   ]);
-  const e2 = pr.error ?? ab.error ?? past.find((p) => p.error)?.error;
+  const e2 =
+    pr.error ?? ab.error ?? rb.error ?? past.find((p) => p.error)?.error;
   if (e2) throw new Error(e2.message);
 
   const nowRows: AccRow[] = (
@@ -279,6 +288,10 @@ export async function loadPlanningData(
     .filter((a) => !a.archived)
     .map((a) => ({ id: a.account_id, name: a.name, cents: a.balance_cents }));
   const nowBal = nowRows.reduce((s, a) => s + a.cents, 0);
+  const resNow = (rb.data as { balance_cents: number; archived: boolean }[])
+    .filter((x) => !x.archived)
+    .reduce((s, x) => s + x.balance_cents, 0);
+  out.resNow = resNow;
   const proj = new Map(
     ((pr.data ?? []) as { month: string; balance_cents: number }[]).map((r) => [
       r.month,
@@ -317,6 +330,18 @@ export async function loadPlanningData(
       }
     }
   });
+
+  // Reservas como dinheiro disponível: entram no mês corrente e seguem
+  // encadeadas nos meses seguintes pelo saldo inicial (sem somar de novo).
+  if (withReserves) {
+    months.forEach((m, i) => {
+      if (m < cur) return;
+      out.opening[i] += resNow;
+      out.final[i] += resNow;
+      if (m === cur) out.resFinal[i] = resNow;
+    });
+  }
+
   out.hasBalance = true;
   return out;
 }

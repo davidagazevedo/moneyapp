@@ -295,16 +295,17 @@ export default function Reservas() {
         .insert(rows);
       if (error) return setError(friendlyError(error));
     } else {
-      if (panel.mode !== "yield" && !mAccount)
-        return setError("Escolha a conta.");
+      if (panel.mode === "withdrawal" && !mAccount)
+        return setError("Escolha a conta que recebe o resgate.");
       const { error } = await supabase.from("reserve_movements").insert({
         reserve_id: panel.reserveId,
         kind: panel.mode,
-        account_id: panel.mode === "yield" ? null : mAccount,
+        account_id: panel.mode === "yield" ? null : mAccount || null,
         amount_cents: cents,
         date: iso,
         description: mDesc.trim() || null,
-        planned_deposit_id: panel.mode === "deposit" ? mPlanned : null,
+        planned_deposit_id:
+          panel.mode === "deposit" && mAccount ? mPlanned : null,
       });
       if (error) return setError(friendlyError(error));
     }
@@ -420,9 +421,9 @@ export default function Reservas() {
                 ? "Conta que recebe o resgate"
                 : mode === "plan"
                   ? "Conta (opcional)"
-                  : "Conta que faz o aporte"}
+                  : 'Conta que faz o aporte (ou "Sem conta" se o dinheiro veio de fora)'}
             </Muted>
-            {activeAccounts.length === 0 ? (
+            {activeAccounts.length === 0 && mode !== "deposit" ? (
               <Muted>Cadastre uma conta primeiro.</Muted>
             ) : (
               <View style={wrap}>
@@ -431,6 +432,16 @@ export default function Reservas() {
                     label="Sem conta"
                     selected={mAccount === ""}
                     onPress={() => setMAccount("")}
+                  />
+                ) : null}
+                {mode === "deposit" ? (
+                  <Chip
+                    label="Sem conta (dinheiro de fora)"
+                    selected={mAccount === ""}
+                    onPress={() => {
+                      setMAccount("");
+                      setMPlanned(null);
+                    }}
                   />
                 ) : null}
                 {activeAccounts.map((a) => (
@@ -473,7 +484,7 @@ export default function Reservas() {
             keyboardType="number-pad"
           />
         ) : null}
-        {mode === "deposit" ? (
+        {mode === "deposit" && mAccount !== "" ? (
           <>
             <Muted>Cumpre qual aporte previsto? (opcional)</Muted>
             {options.length === 0 ? (
@@ -491,6 +502,12 @@ export default function Reservas() {
               </View>
             )}
           </>
+        ) : null}
+        {mode === "deposit" && mAccount === "" ? (
+          <Muted>
+            Aporte de fora: aumenta a reserva e não movimenta nenhuma conta
+            bancária.
+          </Muted>
         ) : null}
         <ErrorText message={error} />
         <Btn label="Salvar" onPress={savePanel} />
@@ -532,7 +549,8 @@ export default function Reservas() {
         </View>
         <Muted>
           Aportes e resgates movem dinheiro entre conta e reserva e não contam
-          como despesa.
+          como despesa. Um aporte sem conta (dinheiro de fora) só aumenta a
+          reserva.
         </Muted>
       </Card>
 
@@ -765,7 +783,13 @@ export default function Reservas() {
                     onPress={() =>
                       setSheet({
                         title: moveLabel[m.kind],
-                        subtitle: `${formatDateBR(m.date)}${m.account_id ? ` · ${accMap.get(m.account_id)?.name ?? ""}` : ""}`,
+                        subtitle: `${formatDateBR(m.date)}${
+                          m.account_id
+                            ? ` · ${accMap.get(m.account_id)?.name ?? ""}`
+                            : m.kind === "deposit"
+                              ? " · dinheiro de fora"
+                              : ""
+                        }`,
                         amount: `${m.kind === "withdrawal" ? "−" : "+"} ${formatCents(m.amount_cents)}`,
                         actions: [
                           {
@@ -790,7 +814,9 @@ export default function Reservas() {
                           {formatDateBR(m.date)} · {moveLabel[m.kind]}
                           {m.account_id
                             ? ` · ${accMap.get(m.account_id)?.name ?? ""}`
-                            : ""}
+                            : m.kind === "deposit"
+                              ? " · dinheiro de fora"
+                              : ""}
                         </Text>
                         {m.description ? <Muted>{m.description}</Muted> : null}
                       </View>

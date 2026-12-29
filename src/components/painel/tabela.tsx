@@ -2,11 +2,11 @@ import { Card, Chip, ErrorText, Muted, Title } from "@/components/ui";
 import { BlockId, loadPlanningData, PlanData } from "@/planning-data";
 import { useTheme } from "@/theme";
 import {
-    addMonths,
-    formatCents,
-    friendlyError,
-    monthStartISO,
-    todayISO,
+  addMonths,
+  formatCents,
+  friendlyError,
+  monthStartISO,
+  todayISO,
 } from "@/utils";
 import { Ionicons } from "@expo/vector-icons";
 import { Href, useRouter } from "expo-router";
@@ -19,6 +19,7 @@ const HEAD = 46;
 const ROW = 48;
 const BLUE = "#3B82F6";
 const VIOLET = "#8B5CF6";
+const TEAL = "#14B8A6";
 const COUNT = 12;
 
 type Kind = "in" | "out" | "res" | "bal";
@@ -51,6 +52,7 @@ export function Tabela() {
   const router = useRouter();
   const cur = monthStartISO(todayISO());
   const [mode, setMode] = useState<"next" | "cur">("next");
+  const [withRes, setWithRes] = useState(false);
   const [data, setData] = useState<PlanData | null>(null);
   const [error, setError] = useState("");
   const scroller = useRef<ScrollView>(null);
@@ -63,7 +65,7 @@ export function Tabela() {
     setError("");
     scroller.current?.scrollTo({ x: 0, animated: false });
     const start = mode === "next" ? addMonths(cur, 1) : cur;
-    loadPlanningData(start, COUNT, mode === "cur")
+    loadPlanningData(start, COUNT, mode === "cur", mode === "cur" && withRes)
       .then((d) => alive && setData(d))
       .catch(
         (e) =>
@@ -72,9 +74,10 @@ export function Tabela() {
     return () => {
       alive = false;
     };
-  }, [mode, cur]);
+  }, [mode, cur, withRes]);
 
   const showOther = mode === "cur" && !!data && data.other.some((v) => v !== 0);
+  const showRes = mode === "cur" && withRes;
   const rows: RowDef[] =
     mode === "next"
       ? [...BLOCK_ROWS, { id: "resultado", label: "Resultado", kind: "res" }]
@@ -126,9 +129,14 @@ export function Tabela() {
           ? VIOLET + "1F"
           : BLUE + "1A";
 
+  // célula especial: saldo das reservas na linha Reservas, só no mês atual
+  const isResCell = (r: RowDef, i: number) =>
+    r.id === "reservas" && showRes && i === 0;
+
   function valueOf(r: RowDef, i: number): number {
     if (!data) return 0;
     const planned = mode === "next";
+    if (isResCell(r, i)) return data.resNow;
     switch (r.id) {
       case "resultado":
         return planned ? data.resPlanned[i] : data.resRem[i];
@@ -145,7 +153,8 @@ export function Tabela() {
     }
   }
 
-  function colorOf(r: RowDef, v: number): string {
+  function colorOf(r: RowDef, v: number, i: number): string {
+    if (isResCell(r, i)) return TEAL;
     if (r.kind === "bal") return v < 0 ? t.error : VIOLET;
     if (v === 0) return t.textMuted;
     if (r.kind === "in") return t.success;
@@ -153,7 +162,8 @@ export function Tabela() {
     return v < 0 ? t.error : BLUE;
   }
 
-  function target(r: RowDef, m: string): string {
+  function target(r: RowDef, m: string, i: number): string {
+    if (isResCell(r, i)) return `/reservas`;
     if (r.id === "saldo_ini" || r.id === "saldo_fim")
       return `/planejamento?month=${m}&block=saldo`;
     if (r.id === "resultado" || r.id === "outros")
@@ -177,36 +187,53 @@ export function Tabela() {
           selected={mode === "cur"}
           onPress={() => setMode("cur")}
         />
+        {mode === "cur" ? (
+          <Chip
+            label="Incluir reservas"
+            selected={withRes}
+            onPress={() => setWithRes((v) => !v)}
+          />
+        ) : null}
       </View>
       <ErrorText message={error} />
 
       <Muted>
-        {mode === "cur" ? (
-          <View
-            style={{
-              backgroundColor: t.error + "1A",
-              borderLeftWidth: 4,
-              borderLeftColor: t.error,
-              borderRadius: 8,
-              padding: 10,
-              gap: 2,
-            }}
-          >
-            <Text style={{ color: t.error, fontWeight: "800" }}>
-              ATENÇÃO: O Saldo final é ACUMULADO
-            </Text>
-            <Text style={{ color: t.text, fontSize: 13 }}>
-              Cada mês começa com o saldo final do mês anterior. O valor de um
-              mês já inclui os meses anteriores: não some os saldos de meses
-              diferentes, pois isso contaria o mesmo dinheiro mais de uma vez.
-            </Text>
-          </View>
-        ) : null}
-
         {mode === "next"
           ? "Valores orçados dos próximos 12 meses, só leitura. Toque numa célula para ver o detalhe no Planejamento."
           : "Começa no mês atual com o saldo de hoje das contas. Em todas as colunas aparece só o que ainda falta realizar, e o saldo final de cada mês é o saldo inicial do seguinte."}
       </Muted>
+
+      {mode === "cur" ? (
+        <View
+          style={{
+            backgroundColor: t.error + "1A",
+            borderLeftWidth: 4,
+            borderLeftColor: t.error,
+            borderRadius: 8,
+            padding: 10,
+            gap: 2,
+          }}
+        >
+          <Text style={{ color: t.error, fontWeight: "800" }}>
+            ATENÇÃO: O Saldo final é ACUMULADO
+          </Text>
+          <Text style={{ color: t.text, fontSize: 13 }}>
+            Cada mês começa com o saldo final do mês anterior. O valor de um mês
+            já inclui os meses anteriores: não some os saldos de meses
+            diferentes, pois isso contaria o mesmo dinheiro mais de uma vez.
+          </Text>
+        </View>
+      ) : null}
+
+      {showRes ? (
+        <Muted>
+          Reservas incluídas: na linha Reservas do mês atual aparece o saldo
+          atual das reservas e investimentos, somado como dinheiro disponível
+          (em verde-água). O aporte que ainda faltava fazer neste mês continua
+          descontado no saldo final. Nos meses seguintes a linha mostra os
+          aportes, e o saldo já carrega a reserva.
+        </Muted>
+      ) : null}
 
       <View
         style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}
@@ -303,25 +330,30 @@ export function Tabela() {
                 <View key={r.id} style={{ flexDirection: "row", height: ROW }}>
                   {data.months.map((m, i) => {
                     const v = valueOf(r, i);
+                    const special = isResCell(r, i);
                     return (
                       <Pressable
                         key={m}
                         accessibilityRole="button"
                         accessibilityLabel={`${r.label} de ${shortLabel(m)}`}
-                        onPress={() => router.push(target(r, m) as Href)}
+                        onPress={() => router.push(target(r, m, i) as Href)}
                         style={({ pressed }) => ({
                           width: COL,
                           alignItems: "center",
                           justifyContent: "center",
-                          backgroundColor: pressed ? t.border : bg(r.kind),
+                          backgroundColor: pressed
+                            ? t.border
+                            : special
+                              ? TEAL + "26"
+                              : bg(r.kind),
                           borderLeftWidth: 1,
                           borderLeftColor: t.card,
                         })}
                       >
                         <Text
                           style={{
-                            color: colorOf(r, v),
-                            fontWeight: bold(r) ? "800" : "600",
+                            color: colorOf(r, v, i),
+                            fontWeight: bold(r) || special ? "800" : "600",
                             fontSize: bold(r) ? 14 : 13,
                           }}
                         >

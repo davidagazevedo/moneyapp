@@ -106,6 +106,7 @@ type Block = { id: string; title: string; items: Item[]; note?: string };
 
 const wrap = { flexDirection: "row", flexWrap: "wrap", gap: 8 } as const;
 const ZERO: Agg = { planned: 0, done: 0, rem: 0 };
+const TEAL = "#14B8A6";
 
 function uuid4(): string {
   return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
@@ -124,6 +125,7 @@ export default function Planejamento() {
       ? params.month
       : curMonth,
   );
+  const [withRes, setWithRes] = useState(false);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [types, setTypes] = useState<TType[]>([]);
   const [cats, setCats] = useState<Cat[]>([]);
@@ -285,12 +287,12 @@ export default function Planejamento() {
 
     // totais, resultado e saldos: mesma função usada pela tabela do Painel
     try {
-      setData(await loadPlanningData(month, 1, true));
+      setData(await loadPlanningData(month, 1, true, withRes));
     } catch (e) {
       setData(null);
       setError(friendlyError({ message: String((e as Error).message ?? e) }));
     }
-  }, [month]);
+  }, [month, withRes]);
 
   useEffect(() => {
     load();
@@ -699,7 +701,10 @@ export default function Planejamento() {
       id: "reservas",
       title: "6 · Reservas",
       items: depItems,
-      note: `Aportes previstos. Saldo atual em reservas: ${formatCents(resBalance)} (não entra no resultado).`,
+      note:
+        withRes && month === curMonth
+          ? "Saldo atual somado como dinheiro disponível. Os aportes previstos continuam descontados no saldo final."
+          : `Aportes previstos. Saldo atual em reservas: ${formatCents(resBalance)} (não entra no resultado).`,
     },
   ];
 
@@ -719,6 +724,8 @@ export default function Planejamento() {
   const accRows = data?.accRows ?? [];
   const accAdj = data?.accAdj ?? 0;
   const isCur = month === curMonth;
+  const resShown = withRes && data ? data.resNow : 0;
+  const showResBalance = withRes && isCur && !!data;
 
   function statusOf(it: Item) {
     if (it.planned > 0 && it.done >= it.planned)
@@ -1012,6 +1019,16 @@ export default function Planejamento() {
         <Muted>Nada previsto para {monthLabel(month)}.</Muted>
       ) : null}
 
+      {month >= curMonth ? (
+        <View style={wrap}>
+          <Chip
+            label="Incluir reservas no saldo"
+            selected={withRes}
+            onPress={() => setWithRes((v) => !v)}
+          />
+        </View>
+      ) : null}
+
       {bal ? (
         <Card>
           <Pressable
@@ -1032,7 +1049,8 @@ export default function Planejamento() {
                   : month < curMonth
                     ? "Saldo das contas ativas no começo do mês."
                     : `Saldo final projetado de ${monthLabel(addMonths(month, -1))}.`}{" "}
-                {accRows.length} {accRows.length === 1 ? "conta" : "contas"}.
+                {accRows.length} {accRows.length === 1 ? "conta" : "contas"}
+                {withRes && month >= curMonth ? " e reservas." : "."}
               </Muted>
             </View>
             <Text
@@ -1078,6 +1096,32 @@ export default function Planejamento() {
                   </View>
                 </TapRow>
               ))}
+              {withRes && data && month >= curMonth ? (
+                <View
+                  style={{
+                    borderTopWidth: 1,
+                    borderTopColor: t.border,
+                    paddingVertical: 10,
+                  }}
+                >
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      justifyContent: "space-between",
+                      gap: 12,
+                    }}
+                  >
+                    <Text style={{ color: t.textMuted, flex: 1 }}>
+                      {isCur
+                        ? "Reservas e investimentos (disponível)"
+                        : "Reservas (já somadas no mês atual)"}
+                    </Text>
+                    <Text style={{ color: t.text, fontWeight: "700" }}>
+                      {formatCents(data.resNow)}
+                    </Text>
+                  </View>
+                </View>
+              ) : null}
               {accAdj !== 0 ? (
                 <View
                   style={{
@@ -1118,7 +1162,9 @@ export default function Planejamento() {
       ) : null}
 
       {blocks.map((b) => {
-        const s = agg(b.id);
+        const s0 = agg(b.id);
+        const resCard = b.id === "reservas" && showResBalance;
+        const s = resCard ? { ...s0, planned: data!.resNow } : s0;
         const isOpen = open[b.id] ?? false;
         return (
           <Card key={b.id}>
@@ -1140,7 +1186,11 @@ export default function Planejamento() {
               </View>
               <Text
                 style={{
-                  color: b.id === "receitas" ? t.success : t.text,
+                  color: resCard
+                    ? TEAL
+                    : b.id === "receitas"
+                      ? t.success
+                      : t.text,
                   fontWeight: "700",
                   fontSize: 16,
                 }}
@@ -1156,7 +1206,31 @@ export default function Planejamento() {
             {isOpen ? (
               <View style={{ gap: 6 }}>
                 {b.note ? <Muted>{b.note}</Muted> : null}
-                {b.items.length === 0 ? (
+                {resCard ? (
+                  <TapRow onPress={go("/reservas")}>
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        justifyContent: "space-between",
+                        gap: 12,
+                      }}
+                    >
+                      <View style={{ flex: 1, gap: 2 }}>
+                        <Text style={{ color: TEAL, fontWeight: "700" }}>
+                          Saldo atual em reservas e investimentos
+                        </Text>
+                        <Muted>
+                          Disponível: somado ao saldo das contas pelo
+                          interruptor
+                        </Muted>
+                      </View>
+                      <Text style={{ color: TEAL, fontWeight: "700" }}>
+                        {formatCents(data!.resNow)}
+                      </Text>
+                    </View>
+                  </TapRow>
+                ) : null}
+                {b.items.length === 0 && !resCard ? (
                   <Muted>Nenhum item neste mês.</Muted>
                 ) : null}
                 {b.items.map(renderItem)}
@@ -1177,9 +1251,15 @@ export default function Planejamento() {
                 0 · Saldo atual das contas
               </Text>
               <Text style={{ color: t.text, fontWeight: "600" }}>
-                {formatCents(bal.opening)}
+                {formatCents(bal.opening - resShown)}
               </Text>
             </View>
+            {withRes && data ? (
+              <Muted>
+                O saldo das reservas ({formatCents(data.resNow)}) está somado ao
+                saldo final e aparece no bloco 6.
+              </Muted>
+            ) : null}
             <View
               style={{ flexDirection: "row", justifyContent: "space-between" }}
             >
