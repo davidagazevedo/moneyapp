@@ -48,7 +48,11 @@ const REST: Item[] = [
     href: "/emprestimos",
   },
   { label: "Planejamento", icon: "calendar-outline", href: "/planejamento" },
-  { label: "Reservas", icon: "trending-up-outline", href: "/reservas" },
+  {
+    label: "Reservas/Investimentos",
+    icon: "trending-up-outline",
+    href: "/reservas",
+  },
   { label: "Projetos", icon: "bulb-outline", href: "/projetos" },
   { label: "Simulação", icon: "analytics-outline", href: "/simulacao" },
 ];

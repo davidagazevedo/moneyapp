@@ -1,5 +1,6 @@
 import { useTheme } from "@/theme";
-import { ReactNode } from "react";
+import { Ionicons } from "@expo/vector-icons";
+import { ReactNode, useState } from "react";
 import {
   Alert,
   Platform,
@@ -42,12 +43,112 @@ export function Card({ children }: { children: ReactNode }) {
   );
 }
 
-export function Title({ children }: { children: ReactNode }) {
+type HelpContent = string | string[] | ReactNode;
+
+function HelpBox({ help }: { help: HelpContent }) {
+  const t = useTheme();
+  const paragraphs = Array.isArray(help) ? help : null;
+  return (
+    <View
+      style={{
+        backgroundColor: t.primary + "14",
+        borderLeftWidth: 3,
+        borderLeftColor: t.primary,
+        borderRadius: 8,
+        padding: 10,
+        gap: 6,
+      }}
+    >
+      {paragraphs ? (
+        paragraphs.map((p, i) => (
+          <Text key={i} style={{ fontSize: 14, color: t.textMuted }}>
+            {p}
+          </Text>
+        ))
+      ) : typeof help === "string" ? (
+        <Text style={{ fontSize: 14, color: t.textMuted }}>{help}</Text>
+      ) : (
+        help
+      )}
+    </View>
+  );
+}
+
+function HelpButton({ open, onPress }: { open: boolean; onPress: () => void }) {
   const t = useTheme();
   return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={open ? "Ocultar ajuda" : "Mostrar ajuda"}
+      onPress={onPress}
+      hitSlop={8}
+    >
+      <Ionicons
+        name={open ? "help-circle" : "help-circle-outline"}
+        size={22}
+        color={open ? t.primary : t.textMuted}
+      />
+    </Pressable>
+  );
+}
+
+// Título do card. Com "help", mostra o "?" ao lado; a ajuda abre abaixo e
+// começa sempre fechada. Aceita texto, lista de textos (parágrafos) ou JSX.
+export function Title({
+  children,
+  help,
+}: {
+  children: ReactNode;
+  help?: HelpContent;
+}) {
+  const t = useTheme();
+  const [open, setOpen] = useState(false);
+  const heading = (
     <Text style={{ fontSize: 18, fontWeight: "700", color: t.text }}>
       {children}
     </Text>
+  );
+  if (!help) return heading;
+  return (
+    <View style={{ gap: 8 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <View style={{ flexShrink: 1 }}>{heading}</View>
+        <HelpButton open={open} onPress={() => setOpen((v) => !v)} />
+      </View>
+      {open ? <HelpBox help={help} /> : null}
+    </View>
+  );
+}
+
+// Para cards sem Title (ou dentro de formulários): "?" com rótulo opcional.
+// Não colocar dentro de outro Pressable (na web vira botão dentro de botão).
+export function Ajuda({
+  children,
+  label = "Ajuda",
+}: {
+  children: HelpContent;
+  label?: string;
+}) {
+  const t = useTheme();
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={{ gap: 8 }}>
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => setOpen((v) => !v)}
+        style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+      >
+        <Ionicons
+          name={open ? "help-circle" : "help-circle-outline"}
+          size={20}
+          color={open ? t.primary : t.textMuted}
+        />
+        <Text style={{ color: open ? t.primary : t.textMuted, fontSize: 13 }}>
+          {label}
+        </Text>
+      </Pressable>
+      {open ? <HelpBox help={children} /> : null}
+    </View>
   );
 }
 
@@ -170,8 +271,11 @@ export function confirmAction(
       message,
       [
         { text: "Cancelar", style: "cancel", onPress: () => resolve(false) },
-        { text: "Excluir", style: "destructive", onPress: () => resolve(true) },
-        { text: okLabel, style: "destructive", onPress: () => resolve(true) },
+        {
+          text: okLabel,
+          style: okLabel === "Excluir" ? "destructive" : "default",
+          onPress: () => resolve(true),
+        },
       ],
       { cancelable: true, onDismiss: () => resolve(false) },
     ),

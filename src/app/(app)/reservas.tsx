@@ -526,7 +526,9 @@ export default function Reservas() {
   return (
     <Screen>
       <Card>
-        <Title>Resumo</Title>
+        <Title help="Aportes e resgates movem dinheiro entre conta e reserva e não contam como despesa. Um aporte sem conta (dinheiro de fora) só aumenta a reserva.">
+          Resumo
+        </Title>
         <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
           <Text style={{ color: t.textMuted }}>Em reservas</Text>
           <Text style={{ color: t.text, fontWeight: "600" }}>
@@ -547,11 +549,6 @@ export default function Reservas() {
             {formatCents(totals.reserve + totals.invest)}
           </Text>
         </View>
-        <Muted>
-          Aportes e resgates movem dinheiro entre conta e reserva e não contam
-          como despesa. Um aporte sem conta (dinheiro de fora) só aumenta a
-          reserva.
-        </Muted>
       </Card>
 
       {rMode === "new" ? (
