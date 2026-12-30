@@ -8,6 +8,7 @@ import { AlertaSaldo } from "@/components/alerta-saldo";
 import { DateField } from "@/components/date-field";
 import { MonthNav } from "@/components/month-nav";
 import {
+  Ajuda,
   Btn,
   Card,
   Chip,
@@ -105,7 +106,7 @@ type Item = {
   doneLabel: string;
   actions: SheetAction[];
 };
-type Block = { id: string; title: string; items: Item[]; note?: string };
+type Block = { id: string; title: string; items: Item[] };
 
 const wrap = { flexDirection: "row", flexWrap: "wrap", gap: 8 } as const;
 const ZERO: Agg = { planned: 0, done: 0, rem: 0 };
@@ -688,44 +689,16 @@ export default function Planejamento() {
   const income = [...incomePlanned, ...recItems].sort(byDate);
 
   const blocks: Block[] = [
-    {
-      id: "receitas",
-      title: "1 · Receitas",
-      items: income,
-      note: "Inclui só a parte que terceiros me devem (cartões, contas compartilhadas e empréstimos que fiz).",
-    },
-    {
-      id: "despesas",
-      title: "2 · Despesas",
-      items: expensePlanned,
-      note: "Contas compartilhadas entram pelo total. A parte dos outros está em Receitas.",
-    },
-    {
-      id: "cartoes",
-      title: "3 · Cartões",
-      items: cardItems.sort(byDate),
-      note: "Total de cada fatura. A parte de terceiros está em Receitas.",
-    },
+    { id: "receitas", title: "1 · Receitas", items: income },
+    { id: "despesas", title: "2 · Despesas", items: expensePlanned },
+    { id: "cartoes", title: "3 · Cartões", items: cardItems.sort(byDate) },
     {
       id: "emprestimos",
       title: "4 · Empréstimos a pagar",
       items: payItems.sort(byDate),
     },
-    {
-      id: "projetos",
-      title: "5 · Projetos",
-      items: projectPlanned,
-      note: "Parcelas dos projetos contratados que vencem neste mês. Elas abatem o saldo como qualquer despesa planejada e não aparecem em Despesas. Entradas de projeto reduzem o total.",
-    },
-    {
-      id: "reservas",
-      title: "6 · Reservas",
-      items: depItems,
-      note:
-        withRes && month === curMonth
-          ? "Saldo atual somado como dinheiro disponível. Os aportes previstos continuam descontados no saldo final."
-          : `Aportes previstos. Saldo atual em reservas: ${formatCents(resBalance)} (não entra no resultado).`,
-    },
+    { id: "projetos", title: "5 · Projetos", items: projectPlanned },
+    { id: "reservas", title: "6 · Reservas", items: depItems },
   ];
 
   // ---------- totais: vêm da função única (a mesma da tabela do Painel) ----------
@@ -746,6 +719,35 @@ export default function Planejamento() {
   const isCur = month === curMonth;
   const resShown = withRes && data ? data.resNow : 0;
   const showResBalance = withRes && isCur && !!data;
+
+  // ---------- ajuda (notas) ----------
+  const reservasNote =
+    withRes && isCur
+      ? "6 · Reservas: o saldo atual aparece como dinheiro disponível. Os aportes previstos continuam descontados no saldo final."
+      : `6 · Reservas: aportes previstos. Saldo atual em reservas: ${formatCents(resBalance)} (não entra no resultado).`;
+
+  const pageHelp: string[] = [
+    "Visão do que vai acontecer. Itens lançados ficam em verde. O acompanhamento do dia a dia é na conta bancária.",
+    "1 · Receitas: inclui só a parte que terceiros me devem (cartões, contas compartilhadas e empréstimos que fiz).",
+    "2 · Despesas: contas compartilhadas entram pelo total. A parte dos outros está em Receitas.",
+    "3 · Cartões: total de cada fatura. A parte de terceiros está em Receitas.",
+    "5 · Projetos: parcelas dos projetos contratados que vencem neste mês. Elas abatem o saldo como qualquer despesa planejada e não aparecem em Despesas. Entradas de projeto reduzem o total.",
+    reservasNote,
+    "Saldo inicial: o que ainda deve entrar e sair até o início do mês aparece como “Movimento previsto” no detalhe do item 0, sem divisão por conta.",
+  ];
+
+  const resultHelp: string[] = [];
+  if (bal && isCur) {
+    resultHelp.push(
+      `O saldo projetado ao fim do mês é o saldo inicial de ${monthLabel(addMonths(month, 1))}.`,
+    );
+    if (withRes && data)
+      resultHelp.push(
+        `O saldo das reservas (${formatCents(data.resNow)}) está somado ao saldo final e aparece no bloco 6.`,
+      );
+  } else if (bal) {
+    resultHelp.push("O saldo final do mês é o saldo inicial do mês seguinte.");
+  }
 
   function statusOf(it: Item) {
     if (it.planned > 0 && it.done >= it.planned)
@@ -892,7 +894,7 @@ export default function Planejamento() {
         paddingTop: 12,
       }}
     >
-      <Title>
+      <Title help="O lançamento fica vinculado ao previsto e dá baixa nele. Valor menor deixa o previsto como parcial.">
         Lançar{" "}
         {typeMap.get(launch.type_id)?.effect === 1 ? "receita" : "despesa"} na
         conta
@@ -924,10 +926,6 @@ export default function Planejamento() {
         value={lDesc}
         onChangeText={setLDesc}
       />
-      <Muted>
-        O lançamento fica vinculado ao previsto e dá baixa nele. Valor menor
-        deixa o previsto como parcial.
-      </Muted>
       <ErrorText message={error} />
       <Btn
         label="Confirmar lançamento"
@@ -1024,10 +1022,7 @@ export default function Planejamento() {
       <AlertaSaldo />
       <MonthNav month={month} onChange={setMonth} />
 
-      <Muted>
-        Visão do que vai acontecer. Itens lançados ficam em verde. O
-        acompanhamento do dia a dia é na conta bancária.
-      </Muted>
+      <Ajuda label="Como ler esta tela">{pageHelp}</Ajuda>
 
       {mode === "new" ? (
         formCard
@@ -1149,7 +1144,6 @@ export default function Planejamento() {
                     borderTopWidth: 1,
                     borderTopColor: t.border,
                     paddingVertical: 10,
-                    gap: 2,
                   }}
                 >
                   <View
@@ -1171,10 +1165,6 @@ export default function Planejamento() {
                       {formatCents(accAdj)}
                     </Text>
                   </View>
-                  <Muted>
-                    O que ainda deve entrar e sair até lá, sem divisão por
-                    conta.
-                  </Muted>
                 </View>
               ) : null}
             </View>
@@ -1226,7 +1216,6 @@ export default function Planejamento() {
             </Pressable>
             {isOpen ? (
               <View style={{ gap: 6 }}>
-                {b.note ? <Muted>{b.note}</Muted> : null}
                 {resCard ? (
                   <TapRow onPress={go("/reservas")}>
                     <View
@@ -1262,7 +1251,9 @@ export default function Planejamento() {
       })}
 
       <Card>
-        <Title>7 · Resultado e saldo final</Title>
+        <Title help={resultHelp.length > 0 ? resultHelp : undefined}>
+          7 · Resultado e saldo final
+        </Title>
         {bal && isCur ? (
           <>
             <View
@@ -1275,12 +1266,6 @@ export default function Planejamento() {
                 {formatCents(bal.opening - resShown)}
               </Text>
             </View>
-            {withRes && data ? (
-              <Muted>
-                O saldo das reservas ({formatCents(data.resNow)}) está somado ao
-                saldo final e aparece no bloco 6.
-              </Muted>
-            ) : null}
             <View
               style={{ flexDirection: "row", justifyContent: "space-between" }}
             >
@@ -1346,9 +1331,6 @@ export default function Planejamento() {
                   {formatCents(bal.final)}
                 </Text>
               </View>
-              <Muted>
-                É o saldo inicial de {monthLabel(addMonths(month, 1))}.
-              </Muted>
             </View>
             <View
               style={{
@@ -1551,7 +1533,6 @@ export default function Planejamento() {
                     {formatCents(bal.final)}
                   </Text>
                 </View>
-                <Muted>É o saldo inicial do mês seguinte.</Muted>
               </View>
             ) : null}
           </>
