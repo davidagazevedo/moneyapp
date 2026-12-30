@@ -733,7 +733,9 @@ export default function ContaBancaria() {
       <MonthNav month={month} onChange={setMonth} />
 
       <Card>
-        <Title>{acc.name}</Title>
+        <Title help="Aportes, resgates, transferências, recebimentos de pessoas e empréstimos não contam como receita nem despesa.">
+          {acc.name}
+        </Title>
         <Line left="Saldo de abertura" right={formatCents(acc.opening_cents)} />
         <Line
           left="(+) Entradas"
@@ -788,10 +790,6 @@ export default function ContaBancaria() {
             color={acc.closing_cents < 0 ? t.error : t.text}
           />
         </View>
-        <Muted>
-          Aportes, resgates, transferências, recebimentos de pessoas e
-          empréstimos não contam como receita nem despesa.
-        </Muted>
       </Card>
 
       {mode === "new" ? (
@@ -827,11 +825,14 @@ export default function ContaBancaria() {
       </View>
 
       <Card>
-        <Title>Movimentos por dia</Title>
-        <Muted>
-          Toque num dia para ver os movimentos dele. O dia mais recente fica no
-          topo.
-        </Muted>
+        <Title
+          help={[
+            "Toque num dia para ver os movimentos dele. O dia mais recente fica no topo.",
+            'O saldo após cada movimento só é mostrado no filtro "Todos", porque depende da sequência completa. Os totais do dia somam todos os movimentos, inclusive transferências, aportes e empréstimos.',
+          ]}
+        >
+          Movimentos por dia
+        </Title>
         {days.length === 0 ? (
           <Muted>Nenhum movimento neste filtro.</Muted>
         ) : null}
@@ -945,13 +946,6 @@ export default function ContaBancaria() {
             </View>
           );
         })}
-        {list.length > 0 ? (
-          <Muted>
-            O saldo após cada movimento só é mostrado no filtro "Todos", porque
-            depende da sequência completa. Os totais do dia somam todos os
-            movimentos, inclusive transferências, aportes e empréstimos.
-          </Muted>
-        ) : null}
       </Card>
 
       <Transferencias month={month} accountId={id} onChanged={reload} />

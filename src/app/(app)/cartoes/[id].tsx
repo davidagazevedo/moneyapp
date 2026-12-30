@@ -742,7 +742,7 @@ export default function CartaoDetalhe() {
   const purchaseForm =
     panel?.kind === "purchase" ? (
       <Card>
-        <Title>
+        <Title help="Dividir com pessoas é opcional: toque para marcar uma ou mais. Com ninguém marcado, a compra é só sua.">
           {panel.id === "new" ? "Nova compra no cartão" : "Editar compra"}
         </Title>
         <Field
@@ -794,9 +794,6 @@ export default function CartaoDetalhe() {
           ) : null}
         </View>
 
-        <Muted>
-          Dividir com pessoas (opcional): toque para marcar uma ou mais
-        </Muted>
         <View style={wrap}>
           {people
             .filter((p) => !p.archived || pPeople.includes(p.id))
@@ -931,13 +928,14 @@ export default function CartaoDetalhe() {
   const creditForm =
     panel?.kind === "credit" ? (
       <Card>
-        <Title>
+        <Title
+          help={[
+            "Estornos, reembolsos e créditos do extrato. Informe o valor positivo: ele é subtraído do total da fatura.",
+            "O crédito é sempre seu: não reduz a parte de pessoas em compras rateadas.",
+          ]}
+        >
           {panel.id === "new" ? "Novo crédito no cartão" : "Editar crédito"}
         </Title>
-        <Muted>
-          Estornos, reembolsos e créditos do extrato. Informe o valor positivo:
-          ele é subtraído do total da fatura.
-        </Muted>
         <Field
           label="Descrição"
           value={cDesc}
@@ -1000,10 +998,7 @@ export default function CartaoDetalhe() {
               />
             ))}
         </View>
-        <Muted>
-          O crédito é sempre seu: não reduz a parte de pessoas em compras
-          rateadas.
-        </Muted>
+
         <ErrorText message={error} />
         <Btn label="Salvar crédito" onPress={saveCredit} />
         <Btn
@@ -1095,7 +1090,7 @@ export default function CartaoDetalhe() {
   return (
     <Screen>
       <Card>
-        <Title>
+        <Title help="As faturas são agrupadas pelo mês de vencimento e os totais já descontam os créditos. Fatura quitada fica em cinza; o mês atual tem borda azul.">
           {card.name}
           {card.archived ? " (arquivado)" : ""}
         </Title>
@@ -1109,11 +1104,6 @@ export default function CartaoDetalhe() {
             {formatCents(card.limit_cents - openDebt)}
           </Muted>
         ) : null}
-        <Muted>
-          As faturas são agrupadas pelo mês de vencimento e os totais já
-          descontam os créditos. Fatura quitada fica em cinza; o mês atual tem
-          borda azul.
-        </Muted>
       </Card>
 
       {newPanelOpen ? (
