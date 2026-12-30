@@ -22,7 +22,11 @@ const CADASTROS: Group = {
     { label: "Contas", icon: "wallet-outline", href: "/cadastros/contas" },
     { label: "Cartões", icon: "card-outline", href: "/cadastros/cartoes" },
     { label: "Pessoas", icon: "people-outline", href: "/cadastros/pessoas" },
-    { label: "Tipos", icon: "swap-vertical-outline", href: "/cadastros/tipos" },
+    {
+      label: "Tipo Transação",
+      icon: "swap-vertical-outline",
+      href: "/cadastros/tipos",
+    },
     {
       label: "Categorias",
       icon: "pricetag-outline",
@@ -33,7 +37,7 @@ const CADASTROS: Group = {
 
 const REST: Item[] = [
   {
-    label: "Despesas compartilhadas",
+    label: "Despesa compartilhada",
     icon: "people-circle-outline",
     href: "/compartilhadas",
   },

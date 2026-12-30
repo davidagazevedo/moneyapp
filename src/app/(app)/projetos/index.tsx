@@ -1,18 +1,19 @@
 import {
-    Btn,
-    Card,
-    Chip,
-    ErrorText,
-    Field,
-    Muted,
-    Screen,
-    Title,
+  Btn,
+  Card,
+  Chip,
+  ErrorText,
+  Field,
+  Muted,
+  Screen,
+  Title,
 } from "@/components/ui";
 import { useTheme } from "@/theme";
 import { formatCents, formatDateBR, friendlyError } from "@/utils";
+import { Ionicons } from "@expo/vector-icons";
 import { Href, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { supabase } from "../../../../lib/supabase";
 
 type Status = "idea" | "analysis" | "contracted" | "discarded";
@@ -31,10 +32,15 @@ type Summary = {
   first_date: string | null;
   last_date: string | null;
 };
+type Contracted = {
+  project_id: string;
+  total_cents: number;
+  paid_cents: number;
+};
 type Filter = "open" | "contracted" | "discarded" | "all";
 
 const wrap = { flexDirection: "row", flexWrap: "wrap", gap: 8 } as const;
-export const statusLabel: Record<Status, string> = {
+const statusLabel: Record<Status, string> = {
   idea: "Ideia",
   analysis: "Em análise",
   contracted: "Contratado",
@@ -46,6 +52,7 @@ export default function Projetos() {
   const router = useRouter();
   const [projects, setProjects] = useState<Project[]>([]);
   const [summaries, setSummaries] = useState<Summary[]>([]);
+  const [contracts, setContracts] = useState<Contracted[]>([]);
   const [filter, setFilter] = useState<Filter>("open");
   const [error, setError] = useState("");
   const [creating, setCreating] = useState(false);
@@ -53,7 +60,7 @@ export default function Projetos() {
   const [desc, setDesc] = useState("");
 
   const load = useCallback(async () => {
-    const [pr, sm] = await Promise.all([
+    const [pr, sm, pc] = await Promise.all([
       supabase
         .from("projects")
         .select("id,name,description,status")
@@ -63,11 +70,15 @@ export default function Projetos() {
         .select(
           "project_id,items_count,out_cents,in_cents,net_cents,first_date,last_date",
         ),
+      supabase
+        .from("project_contracted")
+        .select("project_id,total_cents,paid_cents"),
     ]);
-    const err = pr.error ?? sm.error;
+    const err = pr.error ?? sm.error ?? pc.error;
     if (err) return setError(friendlyError(err));
     setProjects(pr.data as Project[]);
     setSummaries(sm.data as Summary[]);
+    setContracts(pc.data as Contracted[]);
   }, []);
 
   useEffect(() => {
@@ -78,6 +89,12 @@ export default function Projetos() {
     () => new Map(summaries.map((s) => [s.project_id, s])),
     [summaries],
   );
+  const conMap = useMemo(
+    () => new Map(contracts.map((c) => [c.project_id, c])),
+    [contracts],
+  );
+  const contractedTotal = contracts.reduce((s, c) => s + c.total_cents, 0);
+  const contractedPaid = contracts.reduce((s, c) => s + c.paid_cents, 0);
 
   const shown = projects.filter((p) => {
     if (filter === "all") return true;
@@ -113,10 +130,31 @@ export default function Projetos() {
       <Card>
         <Title>Projetos</Title>
         <Muted>
-          Ideias que você ainda não decidiu fazer. Enquanto não forem
-          contratadas, não aparecem no Planejamento, e serão usadas na
-          Simulação.
+          Enquanto não forem contratados, os projetos só aparecem na Simulação.
+          Ao contratar, as parcelas entram no Planejamento, no bloco Projetos.
         </Muted>
+        {contracts.length > 0 ? (
+          <View style={{ gap: 2 }}>
+            <View
+              style={{ flexDirection: "row", justifyContent: "space-between" }}
+            >
+              <Text style={{ color: t.textMuted }}>
+                Total dos projetos contratados
+              </Text>
+              <Text style={{ color: t.text, fontWeight: "700" }}>
+                {formatCents(contractedTotal)}
+              </Text>
+            </View>
+            <View
+              style={{ flexDirection: "row", justifyContent: "space-between" }}
+            >
+              <Text style={{ color: t.textMuted }}>Já pago</Text>
+              <Text style={{ color: t.success, fontWeight: "600" }}>
+                {formatCents(contractedPaid)}
+              </Text>
+            </View>
+          </View>
+        ) : null}
       </Card>
 
       {creating ? (
@@ -183,14 +221,13 @@ export default function Projetos() {
 
       {shown.map((p) => {
         const s = sumMap.get(p.id);
+        const c = conMap.get(p.id);
         return (
           <Card key={p.id}>
-            <View
-              style={{
-                flexDirection: "row",
-                justifyContent: "space-between",
-                gap: 12,
-              }}
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => router.push(`/projetos/${p.id}` as Href)}
+              style={{ flexDirection: "row", alignItems: "center", gap: 10 }}
             >
               <View style={{ flex: 1, gap: 2 }}>
                 <Text
@@ -198,40 +235,34 @@ export default function Projetos() {
                 >
                   {p.name}
                 </Text>
-                {p.description ? <Muted>{p.description}</Muted> : null}
-              </View>
-              <Text style={{ color: statusColor(p.status), fontWeight: "700" }}>
-                {statusLabel[p.status]}
-              </Text>
-            </View>
-            {s && s.items_count > 0 ? (
-              <View style={{ gap: 2 }}>
-                <Muted>
-                  Saídas {formatCents(s.out_cents)}
-                  {s.in_cents > 0
-                    ? ` · Entradas ${formatCents(s.in_cents)}`
-                    : ""}{" "}
-                  · Resultado {formatCents(s.net_cents)}
-                </Muted>
-                {s.first_date && s.last_date ? (
+                <Text
+                  style={{
+                    color: statusColor(p.status),
+                    fontWeight: "600",
+                    fontSize: 13,
+                  }}
+                >
+                  {statusLabel[p.status]}
+                </Text>
+                {c ? (
                   <Muted>
-                    {s.items_count} {s.items_count === 1 ? "item" : "itens"} ·
-                    de {formatDateBR(s.first_date)} até{" "}
-                    {formatDateBR(s.last_date)}
+                    Contratado {formatCents(c.total_cents)} · pago{" "}
+                    {formatCents(c.paid_cents)}
                   </Muted>
-                ) : null}
+                ) : s && s.items_count > 0 ? (
+                  <Muted>
+                    Resultado {formatCents(s.net_cents)} · {s.items_count}{" "}
+                    {s.items_count === 1 ? "parcela" : "parcelas"}
+                    {s.first_date && s.last_date
+                      ? ` · ${formatDateBR(s.first_date).slice(0, 5)} a ${formatDateBR(s.last_date)}`
+                      : ""}
+                  </Muted>
+                ) : (
+                  <Muted>Sem cronograma ainda.</Muted>
+                )}
               </View>
-            ) : (
-              <Muted>Sem cronograma ainda.</Muted>
-            )}
-            <View style={wrap}>
-              <Btn
-                small
-                variant="outline"
-                label="Abrir"
-                onPress={() => router.push(`/projetos/${p.id}` as Href)}
-              />
-            </View>
+              <Ionicons name="chevron-forward" size={18} color={t.textMuted} />
+            </Pressable>
           </Card>
         );
       })}

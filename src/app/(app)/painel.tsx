@@ -117,6 +117,7 @@ export default function Painel() {
           .from("planned_vs_actual")
           .select("planned_cents")
           .eq("transactions_count", 0)
+          .gt("planned_cents", 0)
           .gte("planned_date", addMonths(cur, -2))
           .lt("planned_date", today),
       ]);
@@ -558,6 +559,7 @@ export default function Painel() {
         )}
       </Card>
       <Tabela />
+
       <Despesas />
     </Screen>
   );

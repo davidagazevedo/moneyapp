@@ -55,6 +55,8 @@ type Pv = {
   realized_cents: number;
   transactions_count: number;
   series_id: string | null;
+  card_purchase_id: string | null;
+  original_cents: number;
 };
 type Inv = {
   card_id: string;
@@ -182,7 +184,7 @@ export default function Planejamento() {
         supabase
           .from("planned_vs_actual")
           .select(
-            "planned_entry_id,type_id,category_id,account_id,description,planned_date,planned_cents,realized_cents,transactions_count,series_id",
+            "planned_entry_id,type_id,category_id,account_id,description,planned_date,planned_cents,realized_cents,transactions_count,series_id,card_purchase_id,original_cents",
           )
           .gte("planned_date", month)
           .lt("planned_date", next)
@@ -498,6 +500,16 @@ export default function Planejamento() {
     load();
   }
 
+  async function unlinkCard(p: Pv) {
+    const msg = `Desfazer o pagamento no cartão de "${p.description}"? A parcela volta a ficar a pagar.`;
+    if (!(await confirmAction(msg))) return;
+    const { error } = await supabase.rpc("unlink_planned_card", {
+      p_entries: [p.planned_entry_id],
+    });
+    if (error) setError(friendlyError(error));
+    else load();
+  }
+
   // ---------- itens de cada bloco ----------
   function go(href: string): () => void {
     return () => router.push(href as Href);
@@ -507,7 +519,8 @@ export default function Planejamento() {
     const tp = typeMap.get(p.type_id);
     const projectId = projMap.get(p.planned_entry_id);
     const shared = sharedSet.has(p.planned_entry_id);
-    const rem = p.planned_cents - p.realized_cents;
+    const onCard = !!p.card_purchase_id;
+    const rem = onCard ? 0 : p.planned_cents - p.realized_cents;
     const acts: SheetAction[] = [];
     if (rem > 0)
       acts.push({
@@ -534,6 +547,12 @@ export default function Planejamento() {
         onPress: () => remove(p),
       });
     }
+    if (onCard)
+      acts.push({
+        label: "Desfazer pagamento no cartão",
+        icon: "arrow-undo-outline",
+        onPress: () => unlinkCard(p),
+      });
     if (projectId)
       acts.push({
         label: "Abrir projeto",
@@ -551,10 +570,10 @@ export default function Planejamento() {
         projName ? ` · ${projName}` : ""
       }`,
       date: p.planned_date,
-      planned: p.planned_cents,
-      done: p.realized_cents,
+      planned: onCard ? p.original_cents : p.planned_cents,
+      done: onCard ? p.original_cents : p.realized_cents,
       neg: !!projectId && tp?.effect === 1,
-      doneLabel: "Lançado",
+      doneLabel: onCard ? "Pago no cartão" : "Lançado",
       actions: acts,
     };
   }
@@ -696,7 +715,7 @@ export default function Planejamento() {
       id: "projetos",
       title: "5 · Projetos",
       items: projectPlanned,
-      note: "Previstos de projetos contratados. Entradas de projeto reduzem o total.",
+      note: "Parcelas dos projetos contratados que vencem neste mês. Elas abatem o saldo como qualquer despesa planejada e não aparecem em Despesas. Entradas de projeto reduzem o total.",
     },
     {
       id: "reservas",
