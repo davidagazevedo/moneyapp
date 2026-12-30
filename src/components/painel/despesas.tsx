@@ -131,12 +131,14 @@ export function Despesas() {
 
   return (
     <Card>
-      <Title>Despesas por categoria</Title>
-      <Muted>
-        Valores orçados do mês: despesas lançadas, contas compartilhadas,
-        projetos, cartões (por compra) e empréstimos a pagar. Aportes em
-        reservas ficam de fora.
-      </Muted>
+      <Title
+        help={[
+          "Valores orçados do mês: despesas lançadas, contas compartilhadas, projetos, cartões (por compra) e empréstimos a pagar. Aportes em reservas ficam de fora.",
+          "Toque numa fatia ou numa categoria para comparar com os 3 meses antes e os 3 depois.",
+        ]}
+      >
+        Despesas por categoria
+      </Title>
       <MonthNav month={month} onChange={setMonth} />
       <ErrorText message={error} />
       {!data && !error ? <Muted>Carregando...</Muted> : null}
@@ -396,11 +398,6 @@ export function Despesas() {
             ) : null}
           </View>
         </View>
-      ) : data && slices.length > 0 ? (
-        <Muted>
-          Toque numa fatia ou numa categoria para comparar com os 3 meses antes
-          e os 3 depois.
-        </Muted>
       ) : null}
     </Card>
   );
