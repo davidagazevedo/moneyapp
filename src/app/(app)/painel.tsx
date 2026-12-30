@@ -259,7 +259,9 @@ export default function Painel() {
       <AlertaSaldo />
 
       <Card>
-        <Title>Alertas</Title>
+        <Title help="Faturas que vencem em até 7 dias ou já venceram, previstos atrasados dos últimos meses e contas com saldo negativo. Toque num alerta para abrir a tela correspondente.">
+          Alertas
+        </Title>
         {alerts.length === 0 ? <Muted>Nenhum alerta no momento.</Muted> : null}
         {alerts.map((a) => (
           <Pressable
@@ -279,7 +281,9 @@ export default function Painel() {
       </Card>
 
       <Card>
-        <Title>Saldo das contas</Title>
+        <Title help="Saldo de hoje de cada conta ativa. Toque numa conta para abrir o extrato dela.">
+          Saldo das contas
+        </Title>
         <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
           <Text style={{ color: t.text, fontWeight: "700" }}>Total hoje</Text>
           <Text
@@ -323,15 +327,19 @@ export default function Painel() {
       </Card>
 
       <Card>
-        <Title>Cartões de crédito</Title>
+        <Title
+          help={[
+            "Escolha o cartão. Cada coluna é o total da fatura que vence no mês.",
+            'Toque num mês para escolhê-lo e em "Abrir" para ver os lançamentos.',
+            "Ponto cheio e traço contínuo: fatura já fechada. Ponto vazio e tracejado: fatura aberta ou futura, o valor ainda pode mudar.",
+          ]}
+        >
+          Cartões de crédito
+        </Title>
         {cards.length === 0 ? (
           <Muted>Nenhum cartão ativo. Cadastre em Cadastros → Cartões.</Muted>
         ) : (
           <>
-            <Muted>
-              Escolha o cartão. Cada coluna é o total da fatura que vence no
-              mês.
-            </Muted>
             <View style={wrap}>
               {cards.map((c) => (
                 <Chip
@@ -548,13 +556,6 @@ export default function Painel() {
                 <Ionicons name="chevron-forward" size={20} color={t.text} />
               </Pressable>
             </View>
-
-            <Muted>
-              Toque num mês para escolhê-lo e em "Abrir" para ver os
-              lançamentos. Ponto cheio e traço contínuo: fatura já fechada.
-              Ponto vazio e tracejado: fatura aberta ou futura, o valor ainda
-              pode mudar.
-            </Muted>
           </>
         )}
       </Card>
