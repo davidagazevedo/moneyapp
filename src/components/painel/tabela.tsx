@@ -173,9 +173,23 @@ export function Tabela() {
 
   const bold = (r: RowDef) => r.kind === "res" || r.kind === "bal";
 
+  const help: string[] = [
+    mode === "next"
+      ? "Valores orçados dos próximos 12 meses, só leitura. Toque numa célula para ver o detalhe no Planejamento."
+      : "Começa no mês atual com o saldo de hoje das contas. Em todas as colunas aparece só o que ainda falta realizar, e o saldo final de cada mês é o saldo inicial do seguinte.",
+    "Resultado = Receitas menos as cinco linhas de saída. Receitas incluem só a parte que terceiros me devem; despesas e cartões entram pelo total." +
+      (mode === "cur"
+        ? " Saldo final = saldo inicial + resultado, acumulado mês a mês. “Outros mov.” só aparece se houver diferença."
+        : ""),
+  ];
+  if (showRes)
+    help.push(
+      "Reservas incluídas: na linha Reservas do mês atual aparece o saldo atual das reservas e investimentos, somado como dinheiro disponível (em verde-água). O aporte que ainda faltava fazer neste mês continua descontado no saldo final. Nos meses seguintes a linha mostra os aportes, e o saldo já carrega a reserva.",
+    );
+
   return (
     <Card>
-      <Title>Planejamento mês a mês</Title>
+      <Title help={help}>Planejamento mês a mês</Title>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         <Chip
           label="Próximos meses"
@@ -197,12 +211,6 @@ export function Tabela() {
       </View>
       <ErrorText message={error} />
 
-      <Muted>
-        {mode === "next"
-          ? "Valores orçados dos próximos 12 meses, só leitura. Toque numa célula para ver o detalhe no Planejamento."
-          : "Começa no mês atual com o saldo de hoje das contas. Em todas as colunas aparece só o que ainda falta realizar, e o saldo final de cada mês é o saldo inicial do seguinte."}
-      </Muted>
-
       {mode === "cur" ? (
         <View
           style={{
@@ -223,16 +231,6 @@ export function Tabela() {
             diferentes, pois isso contaria o mesmo dinheiro mais de uma vez.
           </Text>
         </View>
-      ) : null}
-
-      {showRes ? (
-        <Muted>
-          Reservas incluídas: na linha Reservas do mês atual aparece o saldo
-          atual das reservas e investimentos, somado como dinheiro disponível
-          (em verde-água). O aporte que ainda faltava fazer neste mês continua
-          descontado no saldo final. Nos meses seguintes a linha mostra os
-          aportes, e o saldo já carrega a reserva.
-        </Muted>
       ) : null}
 
       <View
@@ -368,14 +366,6 @@ export function Tabela() {
           </ScrollView>
         </View>
       ) : null}
-
-      <Muted>
-        Resultado = Receitas menos as cinco linhas de saída. Receitas incluem só
-        a parte que terceiros me devem; despesas e cartões entram pelo total.
-        {mode === "cur"
-          ? " Saldo final = saldo inicial + resultado, acumulado mês a mês. “Outros mov.” só aparece se houver diferença."
-          : ""}
-      </Muted>
     </Card>
   );
 }
